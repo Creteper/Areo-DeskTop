@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Areo DeskTop",
+  "outputfilename": "Areo DeskTop",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "info": {
+    "companyName": "Areo",
+    "productName": "Areo DeskTop",
+    "productVersion": "1.1.0",
+    "copyright": "Copyright © 2026 Areo DeskTop",
+    "comments": "Minimalist Apple-style Daily Focus & Schedule Popup Reminder"
+  },
+  "author": {
+    "name": "Creteper",
+    "email": "7512254@qq.com"
+  }
+}

@@ -1,0 +1,117 @@
+package main
+
+type ScheduleBlock struct {
+	ID            string `json:"id"`
+	StartTime     string `json:"startTime"`
+	EndTime       string `json:"endTime"`
+	Title         string `json:"title"`
+	Subtitle      string `json:"subtitle"`
+	Description   string `json:"description"`
+	Tip           string `json:"tip"`
+	Category      string `json:"category"` // learn | practice | break | review
+	AccentColor   string `json:"accentColor"`
+	DurationLabel string `json:"durationLabel"`
+	Enabled       bool   `json:"enabled"`
+}
+
+type TodoItem struct {
+	ID        string `json:"id"`
+	BlockID   string `json:"blockId"`
+	Title     string `json:"title"`
+	Done      bool   `json:"done"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type ReviewItem struct {
+	ID        string `json:"id"`
+	Date      string `json:"date"`
+	Topic     string `json:"topic"`
+	Reason    string `json:"reason"`
+	Resolved  bool   `json:"resolved"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type TimelineItem struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	StartDate string `json:"startDate"` // YYYY-MM-DD
+	EndDate   string `json:"endDate"`   // YYYY-MM-DD (inclusive)
+	Color     string `json:"color"`
+	Done      bool   `json:"done"`
+}
+
+type AppSettings struct {
+	StartDate             string `json:"startDate"` // YYYY-MM-DD, default 2026-12-14 (Next Monday)
+	AutoStart             bool   `json:"autoStart"`
+	GlobalPopupEnabled    bool   `json:"globalPopupEnabled"`
+	SoundEnabled          bool   `json:"soundEnabled"`
+	SnoozeMinutes         int    `json:"snoozeMinutes"`
+	WorkdaysOnly          bool   `json:"workdaysOnly"`
+	MinimizeToTrayOnClose bool   `json:"minimizeToTrayOnClose"`
+	CloseBehavior         string `json:"closeBehavior"` // "ask" | "tray" | "quit"
+	LauncherEnabled        bool   `json:"launcherEnabled"`
+	LauncherHotkey         string `json:"launcherHotkey"`         // preset or custom hotkey, e.g. "Ctrl+Space", "Alt+Q"
+	LauncherTheme          string `json:"launcherTheme"`          // "heroui-default" | "obsidian" | "graphite"
+	LauncherSelectionStyle string `json:"launcherSelectionStyle"` // "accent-fill" | "border" | "soft"
+	LauncherRadius         string `json:"launcherRadius"`         // "full" | "2xl" | "xl"
+	LauncherWidth          int    `json:"launcherWidth"`          // 580 | 660 | 740
+	LauncherMaxResults           int    `json:"launcherMaxResults"`           // 5..8
+	LauncherShowSubtitle         bool   `json:"launcherShowSubtitle"`         // show subtitle path/description
+	LauncherDefaultSearchEngine  string `json:"launcherDefaultSearchEngine"`  // engine for `s <query>`: bing | google | baidu | bilibili | github
+	LauncherFallbackSearchEngine string `json:"launcherFallbackSearchEngine"` // default shown fallback engine: bing | google | baidu | bilibili | github | none
+}
+
+type DailyLog struct {
+	Date              string       `json:"date"`
+	CompletedBlockIDs []string     `json:"completedBlockIds"`
+	TriggeredKeys     []string     `json:"triggeredKeys"`
+	Todos             []TodoItem   `json:"todos"`
+	Reviews           []ReviewItem `json:"reviews"`
+}
+
+type AppState struct {
+	Blocks                []ScheduleBlock      `json:"blocks"`
+	Settings              AppSettings          `json:"settings"`
+	Logs                  map[string]*DailyLog `json:"logs"`
+	TimelineItems         []TimelineItem       `json:"timelineItems"`
+	LauncherCounts        map[string]int       `json:"launcherCounts"`
+	LauncherHiddenIDs     []string             `json:"launcherHiddenIds"`
+	LauncherPinnedByQuery map[string]string    `json:"launcherPinnedByQuery"`
+}
+
+type PopupPayload struct {
+	TriggerID   string        `json:"triggerId"`
+	Block       ScheduleBlock `json:"block"`
+	Kind        string        `json:"kind"` // start | break | wrapup | snooze | preview
+	Title       string        `json:"title"`
+	Message     string        `json:"message"`
+	TriggeredAt string        `json:"triggeredAt"`
+	IsPreview   bool          `json:"isPreview"`
+}
+
+type PillState struct {
+	Dock      string `json:"dock"`      // "top-center" | "top-left" | "top-right" | "left" | "right"
+	Collapsed bool   `json:"collapsed"` // true when retracted into Dynamic Island notch / side edge handle
+}
+
+type RuntimeStatus struct {
+	NowISO           string         `json:"nowIso"`
+	TodayDate        string         `json:"todayDate"`
+	WeekdayLabel     string         `json:"weekdayLabel"`
+	CurrentTime      string         `json:"currentTime"`
+	ScheduleActive   bool           `json:"scheduleActive"`
+	DaysUntilStart   int            `json:"daysUntilStart"`
+	ActiveBlock      *ScheduleBlock `json:"activeBlock"`
+	ActiveProgress   float64        `json:"activeProgress"`
+	RemainingSeconds int            `json:"remainingSeconds"`
+	NextBlock        *ScheduleBlock `json:"nextBlock"`
+	SecondsToNext    int            `json:"secondsToNext"`
+	WindowMode               string         `json:"windowMode"`
+	PillState                PillState      `json:"pillState"`
+	ActivePopup              *PopupPayload  `json:"activePopup"`
+	AutoStartReg             bool           `json:"autoStartReg"`
+	LauncherIndexCount       int            `json:"launcherIndexCount"`
+	LauncherHotkeyRegistered bool           `json:"launcherHotkeyRegistered"`
+	ExecutablePath           string         `json:"executablePath"`
+	DataFilePath             string         `json:"dataFilePath"`
+}

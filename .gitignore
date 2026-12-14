@@ -1,0 +1,21 @@
+# Build outputs
+build/bin/
+frontend/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Local runtime data & logs
+.areo-desktop-data/
+*.log
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
