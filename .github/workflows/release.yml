@@ -1,0 +1,137 @@
+name: Release Windows Build
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Windows Installer & Portable
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag and version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          if (-not $tag.StartsWith("v")) {
+            $tag = "v$tag"
+          }
+          $ver = $tag.TrimStart("v")
+          # Ensure 3-part semantic version for Windows VIProductVersion
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') {
+            $ver = "0.1.0"
+          }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run Go unit tests
+        shell: pwsh
+        run: go test -v ./...
+
+      - name: Install Wails CLI v2
+        shell: pwsh
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+
+      - name: Ensure NSIS (makensis) is installed
+        shell: pwsh
+        run: |
+          $nsisDir = "C:\Program Files (x86)\NSIS"
+          if (-not (Test-Path "$nsisDir\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+          if (Test-Path "$nsisDir\makensis.exe") {
+            echo $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          & "$nsisDir\makensis.exe" -VERSION
+
+      - name: Sync version into wails.json
+        shell: pwsh
+        run: |
+          $json = Get-Content -Raw -Path wails.json | ConvertFrom-Json
+          $json.info.productVersion = "${{ steps.meta.outputs.version }}"
+          $json | ConvertTo-Json -Depth 10 | Set-Content -Path wails.json -Encoding utf8
+
+      - name: Build Windows portable binary and NSIS installer
+        shell: pwsh
+        run: |
+          wails build -clean -nsis
+          Get-ChildItem -Path build\bin | Select-Object Name, Length
+
+      - name: Package release artifacts & SHA256SUMS
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
+
+          $portableSrc = "build\bin\Areo DeskTop.exe"
+          $installerSrc = Get-ChildItem -Path build\bin -Filter "*-installer.exe" | Select-Object -First 1
+
+          if (-not (Test-Path $portableSrc)) {
+            throw "Portable binary not found at $portableSrc"
+          }
+          if (-not $installerSrc) {
+            throw "NSIS installer not found in build\bin"
+          }
+
+          $portableDst = "release-artifacts\Areo-DeskTop-$tag-windows-amd64-portable.exe"
+          $installerDst = "release-artifacts\Areo-DeskTop-$tag-windows-amd64-installer.exe"
+
+          Copy-Item -Path $portableSrc -Destination $portableDst
+          Copy-Item -Path $installerSrc.FullName -Destination $installerDst
+
+          $hashes = Get-ChildItem -Path release-artifacts -Filter "*.exe" | ForEach-Object {
+            $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          }
+          $hashes | Set-Content -Path release-artifacts\SHA256SUMS.txt -Encoding utf8
+          Get-ChildItem -Path release-artifacts | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Areo DeskTop ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## Areo DeskTop ${{ steps.meta.outputs.tag }}
+
+            一个软件搞定大部分快捷工具的 Windows 桌面效率软件。
+
+            ### 下载说明
+            - **安装版（推荐）**：`Areo-DeskTop-${{ steps.meta.outputs.tag }}-windows-amd64-installer.exe` — 支持自定义安装路径（自动创建 `Areo DeskTop` 子目录），安装完成后自动打开软件设置面板。
+            - **便携版**：`Areo-DeskTop-${{ steps.meta.outputs.tag }}-windows-amd64-portable.exe` — 单文件免安装，双击即用。
+          files: |
+            release-artifacts/*.exe
+            release-artifacts/SHA256SUMS.txt

@@ -25,6 +25,7 @@ type App struct {
 	launcher            *LauncherEngine
 	launcherBridge      *LauncherBridge
 	startedInBackground bool
+	openSettingsOnStart bool
 
 	// Standalone Launcher window process fields (active when --launcher-window is passed)
 	isLauncherProcess   bool
@@ -180,6 +181,17 @@ func (a *App) startup(ctx context.Context) {
 	// Start Dynamic Island magnetic snap & hover collapse watcher
 	go a.pillMonitorLoop()
 
+	// If launched by the installer (--open-settings), pop straight into Preferences panel
+	if a.openSettingsOnStart {
+		go func() {
+			time.Sleep(450 * time.Millisecond)
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "areo:navigate", "preferences")
+				BringWindowToFront(appWindowTitle, false)
+			}
+		}()
+	}
+
 	// Immediately evaluate current slot after UI finishes initial mount
 	go func() {
 		time.Sleep(1200 * time.Millisecond)
@@ -241,8 +253,14 @@ func (a *App) shutdown(ctx context.Context) {
 	}
 }
 
-func (a *App) onSecondInstance(_ []string) {
+func (a *App) onSecondInstance(args []string) {
 	a.SetWindowMode("dashboard")
+	for _, arg := range args {
+		if strings.EqualFold(arg, "--open-settings") && a.ctx != nil {
+			wailsRuntime.EventsEmit(a.ctx, "areo:navigate", "preferences")
+			break
+		}
+	}
 }
 
 // --- Scheduler ---

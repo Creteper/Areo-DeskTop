@@ -3,11 +3,21 @@
   <h1>Areo DeskTop</h1>
   <p><strong>一个软件搞定大部分快捷工具的 Windows 桌面效率软件。</strong></p>
   <p>
+    <a href="https://github.com/Creteper/Areo-DeskTop/releases/latest"><img src="https://img.shields.io/github/v/release/Creteper/Areo-DeskTop?style=flat-square&color=006FEE" alt="Latest Release" /></a>
     <a href="#license"><img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6.svg?style=flat-square" alt="Windows" />
     <img src="https://img.shields.io/badge/stack-Wails%20%C2%B7%20Go%20%C2%B7%20React%20%C2%B7%20HeroUI-18181b.svg?style=flat-square" alt="Tech Stack" />
   </p>
 </div>
+
+---
+
+## 下载与安装
+
+前往 [Releases](https://github.com/Creteper/Areo-DeskTop/releases/latest) 下载最新版本：
+
+- **安装版（推荐）**：`Areo-DeskTop-*-windows-amd64-installer.exe`，支持自定义安装路径（自动创建 `Areo DeskTop` 子目录），安装完成后自动打开设置界面。
+- **便携版**：`Areo-DeskTop-*-windows-amd64-portable.exe`，单文件免安装，开箱即用。
 
 ---
 

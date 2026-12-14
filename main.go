@@ -23,6 +23,7 @@ func main() {
 	}
 
 	startedInBackground := false
+	openSettingsOnStart := false
 	isLauncherWindow := false
 	parentIPC := ""
 	parentPID := 0
@@ -32,6 +33,8 @@ func main() {
 		switch {
 		case strings.EqualFold(arg, "--autostart") || strings.EqualFold(arg, "--hidden"):
 			startedInBackground = true
+		case strings.EqualFold(arg, "--open-settings"):
+			openSettingsOnStart = true
 		case strings.EqualFold(arg, "--launcher-window"):
 			isLauncherWindow = true
 		case strings.HasPrefix(arg, "--parent-ipc="):
@@ -88,6 +91,7 @@ func main() {
 	}
 
 	app := NewApp(startedInBackground)
+	app.openSettingsOnStart = openSettingsOnStart
 
 	err := wails.Run(&options.App{
 		Title:         appWindowTitle,
