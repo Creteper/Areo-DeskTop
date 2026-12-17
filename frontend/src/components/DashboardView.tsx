@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Chip, Input, Separator, Switch, Tabs } from '@heroui/react';
+import {
+  Alert,
+  Button,
+  Card,
+  Chip,
+  Input,
+  Kbd,
+  Modal,
+  Separator,
+  Switch,
+  Tabs,
+} from '@heroui/react';
 import {
   Bell,
   BellRing,
@@ -63,7 +74,18 @@ type TabKey =
   | 'launcher-appearance';
 type TodayViewMode = 'list' | 'timeline';
 
-function formatRecordedHotkey(e: KeyboardEvent): string | null {
+function parseHotkeyTokens(spec: string): string[] {
+  return (spec || '')
+    .split('+')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function captureKeyPreview(e: KeyboardEvent): {
+  keys: string[];
+  combo: string | null;
+  valid: boolean;
+} {
   const mods: string[] = [];
   if (e.ctrlKey) mods.push('Ctrl');
   if (e.altKey) mods.push('Alt');
@@ -72,10 +94,19 @@ function formatRecordedHotkey(e: KeyboardEvent): string | null {
 
   const key = e.key;
   if (key === 'Control' || key === 'Alt' || key === 'Shift' || key === 'Meta') {
-    return null;
-  }
-  if (mods.length === 0) {
-    return null;
+    const label =
+      e.code === 'AltLeft'
+        ? 'LeftAlt'
+        : e.code === 'AltRight'
+        ? 'RightAlt'
+        : e.code === 'ControlLeft'
+        ? 'LeftCtrl'
+        : e.code === 'ControlRight'
+        ? 'RightCtrl'
+        : mods.length > 0
+        ? mods[mods.length - 1]
+        : key;
+    return { keys: mods.length > 1 ? mods : [label], combo: null, valid: false };
   }
 
   let mainKey = '';
@@ -98,10 +129,14 @@ function formatRecordedHotkey(e: KeyboardEvent): string | null {
   } else if (['-', '=', '[', ']', '\\', ';', "'", ',', '.', '/'].includes(key)) {
     mainKey = key;
   } else {
-    return null;
+    return { keys: [...mods, key], combo: null, valid: false };
   }
 
-  return [...mods, mainKey].join('+');
+  if (mods.length === 0) {
+    return { keys: [mainKey], combo: null, valid: false };
+  }
+  const all = [...mods, mainKey];
+  return { keys: all, combo: all.join('+'), valid: true };
 }
 
 interface DashboardViewProps {
@@ -181,8 +216,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [editingBlocks, setEditingBlocks] = useState<main.ScheduleBlock[] | null>(null);
   const [showClosePrompt, setShowClosePrompt] = useState(false);
   const [rememberCloseChoice, setRememberCloseChoice] = useState(true);
-  const [recordingHotkey, setRecordingHotkey] = useState(false);
-  const [hotkeyRecordHint, setHotkeyRecordHint] = useState<string | null>(null);
+  const [showHotkeyModal, setShowHotkeyModal] = useState(false);
+  const [draftHotkeyKeys, setDraftHotkeyKeys] = useState<string[]>([]);
+  const [draftHotkeyCombo, setDraftHotkeyCombo] = useState<string | null>(null);
+  const [draftHotkeyValid, setDraftHotkeyValid] = useState(true);
+
+  const openHotkeyModal = () => {
+    const current = state.settings.launcherHotkey || 'Ctrl+Space';
+    setDraftHotkeyKeys(parseHotkeyTokens(current));
+    setDraftHotkeyCombo(current);
+    setDraftHotkeyValid(true);
+    setShowHotkeyModal(true);
+  };
 
   useEffect(() => {
     if (
@@ -198,34 +243,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   }, [externalTab, onConsumeExternalTab]);
 
-  // Listen for custom global hotkey recording inside Quick Launcher settings
+  // Listen for live key presses while the Flow-Launcher-style Hotkey Modal is open
   useEffect(() => {
-    if (!recordingHotkey) return;
+    if (!showHotkeyModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        setRecordingHotkey(false);
-        setHotkeyRecordHint(null);
+        setShowHotkeyModal(false);
         return;
       }
-      const combo = formatRecordedHotkey(e);
-      if (!combo) {
-        setHotkeyRecordHint('请至少配合 Ctrl / Alt / Shift / Win 之一再按主键');
-        return;
-      }
-      setRecordingHotkey(false);
-      setHotkeyRecordHint(null);
-      const next = main.AppSettings.createFrom({
-        ...state.settings,
-        launcherHotkey: combo,
-        launcherEnabled: true,
-      });
-      void onSaveSettings(next);
+      const captured = captureKeyPreview(e);
+      setDraftHotkeyKeys(captured.keys);
+      setDraftHotkeyCombo(captured.combo);
+      setDraftHotkeyValid(captured.valid);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [recordingHotkey, state.settings, onSaveSettings]);
+  }, [showHotkeyModal]);
 
   const todayLog = useMemo(() => {
     return (
@@ -1437,64 +1472,49 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <Separator />
 
-                    {/* Preset + Custom Hotkey Recorder */}
-                    <div className="flex flex-col gap-3">
-                      <div className="flex items-center justify-between gap-4">
+                    {/* Flow-Launcher-style Hotkey Setting Row with HeroUI Kbd Keycaps */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={openHotkeyModal}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openHotkeyModal();
+                        }
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-border bg-surface-secondary px-4 py-3.5 transition-colors hover:border-white/20 hover:bg-surface-tertiary"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-default text-foreground">
+                          <Keyboard size={18} />
+                        </span>
                         <div>
-                          <div className="text-sm font-medium text-foreground">呼出快捷键</div>
+                          <div className="text-sm font-semibold text-foreground">
+                            打开 Areo 快速启动
+                          </div>
                           <div className="mt-0.5 text-xs text-muted">
-                            保留常用预设，也支持点击「自定义录制」绑定任意组合键（如 Alt+Q、Ctrl+K、Ctrl+Alt+Space）。
+                            点击设置显示/隐藏快速启动的全局快捷键。
                           </div>
                         </div>
-                        <Chip size="sm" variant="soft" color="accent" className="tabular h-6 px-2.5 text-xs font-semibold">
-                          当前：{state.settings.launcherHotkey || 'Ctrl+Space'}
-                        </Chip>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {(['Ctrl+Space', 'Alt+Space', 'Ctrl+Shift+Space'] as const).map((hk) => (
-                          <Button
-                            key={hk}
-                            size="sm"
-                            variant={
-                              !recordingHotkey &&
-                              (state.settings.launcherHotkey || 'Ctrl+Space') === hk
-                                ? 'primary'
-                                : 'secondary'
-                            }
-                            onPress={() => {
-                              setRecordingHotkey(false);
-                              setHotkeyRecordHint(null);
-                              updateSetting({ launcherHotkey: hk, launcherEnabled: true });
-                            }}
-                          >
-                            {hk}
-                          </Button>
-                        ))}
-
-                        <Button
-                          size="sm"
-                          variant={recordingHotkey ? 'primary' : 'secondary'}
-                          onPress={() => {
-                            setRecordingHotkey((v) => !v);
-                            setHotkeyRecordHint(null);
-                          }}
-                        >
-                          <Keyboard size={13} />
-                          <span>
-                            {recordingHotkey
-                              ? '正在监听按键...（按 Esc 取消）'
-                              : '自定义快捷键'}
-                          </span>
-                        </Button>
+                      <div className="flex shrink-0 items-center gap-1.5 rounded-xl border border-border bg-background/80 px-2.5 py-1.5">
+                        {state.settings.launcherEnabled ? (
+                          parseHotkeyTokens(state.settings.launcherHotkey || 'Ctrl+Space').map(
+                            (keyToken) => (
+                              <Kbd
+                                key={keyToken}
+                                className="min-w-[36px] justify-center rounded-md bg-accent/85 px-2.5 py-1 text-xs font-semibold text-white"
+                              >
+                                <Kbd.Content>{keyToken}</Kbd.Content>
+                              </Kbd>
+                            )
+                          )
+                        ) : (
+                          <span className="px-2 py-0.5 text-xs text-muted">未设置</span>
+                        )}
                       </div>
-
-                      {recordingHotkey && (
-                        <div className="rounded-xl border border-accent/60 bg-accent-soft px-3.5 py-2.5 text-xs text-foreground">
-                          {hotkeyRecordHint ||
-                            '请直接按下你想绑定的全局快捷键（需包含 Ctrl / Alt / Shift / Win 中至少一个修饰键 + 主键，按 Esc 取消）。'}
-                        </div>
-                      )}
                     </div>
 
                     <Separator />
@@ -2021,6 +2041,125 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </main>
       </div>
+
+      {/* Flow-Launcher-style Interactive Hotkey Recorder Modal (Official HeroUI Modal + Kbd + Alert) */}
+      <Modal isOpen={showHotkeyModal} onOpenChange={setShowHotkeyModal}>
+        <Modal.Backdrop variant="blur">
+          <Modal.Container placement="center" size="sm">
+            <Modal.Dialog className="rounded-2xl border border-border bg-surface p-0">
+              <Modal.Header className="px-6 pt-5 pb-2">
+                <Modal.Heading className="text-base font-bold text-foreground">
+                  打开 Areo 快速启动
+                </Modal.Heading>
+                <p className="mt-1 text-xs text-muted">按下您想要用于此功能的键。</p>
+              </Modal.Header>
+
+              <Modal.Body className="flex flex-col items-center gap-5 px-6 py-6">
+                {/* Large Centered Live Keycap Preview */}
+                <div className="flex min-h-[56px] items-center justify-center gap-2.5">
+                  {draftHotkeyKeys.length > 0 ? (
+                    draftHotkeyKeys.map((k, idx) => (
+                      <Kbd
+                        key={`${k}-${idx}`}
+                        className="min-w-[54px] justify-center rounded-lg bg-accent px-4 py-2 text-base font-bold text-white shadow-sm"
+                      >
+                        <Kbd.Content>{k}</Kbd.Content>
+                      </Kbd>
+                    ))
+                  ) : (
+                    <span className="text-sm text-muted">请按下组合键...</span>
+                  )}
+                </div>
+
+                {/* Preset Quick-Fill Row */}
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {(['Ctrl+Space', 'Alt+Space', 'Ctrl+Shift+Space'] as const).map((preset) => (
+                    <Button
+                      key={preset}
+                      size="sm"
+                      variant={draftHotkeyCombo === preset ? 'primary' : 'secondary'}
+                      className="h-7 px-2.5 text-[11.5px]"
+                      onPress={() => {
+                        setDraftHotkeyKeys(parseHotkeyTokens(preset));
+                        setDraftHotkeyCombo(preset);
+                        setDraftHotkeyValid(true);
+                      }}
+                    >
+                      {preset}
+                    </Button>
+                  ))}
+                </div>
+
+                {/* Invalid Hotkey Warning Banner (Official HeroUI Alert) */}
+                {!draftHotkeyValid && (
+                  <Alert status="warning" className="w-full">
+                    <Alert.Indicator />
+                    <Alert.Content>
+                      <Alert.Title className="text-xs font-medium">
+                        当前热键不可用。（需包含 Ctrl / Alt / Shift / Win 之一 + 主键）
+                      </Alert.Title>
+                    </Alert.Content>
+                  </Alert>
+                )}
+              </Modal.Body>
+
+              <Modal.Footer className="grid w-full grid-cols-4 gap-2 border-t border-border bg-surface-secondary/60 px-5 py-3.5">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  fullWidth
+                  className="w-full"
+                  isDisabled={!draftHotkeyValid || !draftHotkeyCombo}
+                  onPress={async () => {
+                    if (!draftHotkeyCombo) return;
+                    await updateSetting({
+                      launcherHotkey: draftHotkeyCombo,
+                      launcherEnabled: true,
+                    });
+                    setShowHotkeyModal(false);
+                  }}
+                >
+                  保存
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  fullWidth
+                  className="w-full"
+                  onPress={() => {
+                    setDraftHotkeyKeys(['Ctrl', 'Space']);
+                    setDraftHotkeyCombo('Ctrl+Space');
+                    setDraftHotkeyValid(true);
+                  }}
+                >
+                  重置
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  fullWidth
+                  className="w-full"
+                  onPress={async () => {
+                    await updateSetting({ launcherEnabled: false });
+                    setShowHotkeyModal(false);
+                  }}
+                >
+                  删除
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  fullWidth
+                  className="w-full"
+                  onPress={() => setShowHotkeyModal(false)}
+                >
+                  取消
+                </Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
 
       {/* First-click Red Close Button Prompt Dialog */}
       {showClosePrompt && (
