@@ -24,6 +24,8 @@ import {
   Clock,
   Coffee,
   CornerDownLeft,
+  ExternalLink,
+  Info,
   Keyboard,
   ListTodo,
   Minus,
@@ -45,6 +47,7 @@ import {
   X,
 } from 'lucide-react';
 import { main } from '../../wailsjs/go/models';
+import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 import logoIcon from '../assets/images/logo-icon.png';
 import baiduIcon from '../assets/images/engines/baidu.svg';
 import bilibiliIcon from '../assets/images/engines/bilibili.svg';
@@ -69,6 +72,7 @@ import { WeekTimelineView } from './WeekTimelineView';
 
 type TabKey =
   | 'preferences'
+  | 'about'
   | 'today'
   | 'review'
   | 'focus-settings'
@@ -237,6 +241,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       externalTab === 'review' ||
       externalTab === 'focus-settings' ||
       externalTab === 'preferences' ||
+      externalTab === 'about' ||
       externalTab === 'launcher-general' ||
       externalTab === 'launcher-appearance'
     ) {
@@ -483,7 +488,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <Separator className="opacity-45" />
 
-              {/* Top-level Preferences (Outside Focus Group) */}
+              {/* Top-level Root Items (Outside Groups: Preferences & About) */}
               <div className="no-drag flex w-full flex-col gap-1">
                 <button
                   type="button"
@@ -505,6 +510,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <Settings size={15} />
                     </span>
                     <span className="text-[13px] font-medium leading-none">首选项</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTab('about')}
+                  className={`group flex w-full cursor-pointer items-center justify-between rounded-[9px] px-2.5 py-2 text-left transition-colors duration-150 ${
+                    tab === 'about'
+                      ? 'bg-accent/18 text-white'
+                      : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                        tab === 'about'
+                          ? 'bg-accent text-white'
+                          : 'bg-white/[0.06] text-zinc-400 group-hover:text-zinc-100'
+                      }`}
+                    >
+                      <Info size={15} />
+                    </span>
+                    <span className="text-[13px] font-medium leading-none">关于</span>
                   </div>
                 </button>
               </div>
@@ -1912,6 +1940,130 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </Card.Content>
                 </Card>
               </>
+            )}
+
+            {/* Root Page: About Areo DeskTop */}
+            {tab === 'about' && (
+              <div className="flex flex-col gap-4">
+                <Card className="rounded-2xl border border-border bg-surface p-0 shadow-none">
+                  <Card.Content className="flex flex-col items-center px-6 py-8 text-center">
+                    <img
+                      src={logoIcon}
+                      alt="Areo DeskTop"
+                      className="h-16 w-16 rounded-2xl object-contain"
+                    />
+
+                    <div className="mt-4 flex flex-col items-center gap-2">
+                      <BrandLogo size="md" />
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        <Chip size="sm" variant="soft" color="accent" className="tabular h-5 px-2 text-[11px]">
+                          v0.1.0
+                        </Chip>
+                        <Chip size="sm" variant="soft" color="default" className="h-5 px-2 text-[11px]">
+                          MIT License
+                        </Chip>
+                        <Chip size="sm" variant="soft" color="default" className="h-5 px-2 text-[11px]">
+                          Windows 10 / 11
+                        </Chip>
+                      </div>
+                    </div>
+
+                    <p className="mt-3 max-w-md text-sm leading-relaxed text-muted">
+                      一个软件搞定大部分快捷工具的 Windows 桌面效率软件。集快速启动、屏幕颜色吸管、颜色预览与全天专注提醒于一体。
+                    </p>
+
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onPress={() => BrowserOpenURL('https://github.com/Creteper')}
+                      >
+                        <img src={githubIcon} alt="GitHub" className="h-3.5 w-3.5 object-contain" />
+                        <span>Creteper</span>
+                        <ExternalLink size={12} />
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => BrowserOpenURL('https://github.com/Creteper/Areo-DeskTop')}
+                      >
+                        <span>GitHub 开源仓库</span>
+                        <ExternalLink size={12} />
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() =>
+                          BrowserOpenURL('https://github.com/Creteper/Areo-DeskTop/releases')
+                        }
+                      >
+                        <span>Releases 版本发布</span>
+                        <ExternalLink size={12} />
+                      </Button>
+                    </div>
+                  </Card.Content>
+                </Card>
+
+                <Card className="rounded-xl border border-border bg-surface p-0 shadow-none">
+                  <Card.Content className="flex flex-col gap-4 p-5">
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                      <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-surface-secondary p-3.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <Search size={14} className="text-accent" />
+                          <span>独立快速启动</span>
+                        </div>
+                        <p className="text-[11.5px] leading-relaxed text-muted">
+                          原生独立悬浮窗口、内存模糊检索、右键更多菜单、快捷网页搜索与实时数学计算。
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-surface-secondary p-3.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <Pipette size={14} className="text-sky-400" />
+                          <span>桌面效率工具</span>
+                        </div>
+                        <p className="text-[11.5px] leading-relaxed text-muted">
+                          原生 11×11 像素级屏幕颜色吸管与 HEX / RGB / HSL 快捷颜色实时预览复制。
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-surface-secondary p-3.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <CalendarClock size={14} className="text-emerald-400" />
+                          <span>专注计划与活跃</span>
+                        </div>
+                        <p className="text-[11.5px] leading-relaxed text-muted">
+                          大弹窗与桌面 Toast 双模式提醒、过时自动勾选、灵动岛浮窗与月度学习热力图。
+                        </p>
+                      </div>
+                    </div>
+
+                    <Separator />
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
+                      <div className="flex items-center gap-2">
+                        <span>作者：</span>
+                        <button
+                          type="button"
+                          onClick={() => BrowserOpenURL('https://github.com/Creteper')}
+                          className="inline-flex cursor-pointer items-center gap-1 font-semibold text-foreground transition-colors hover:text-accent"
+                        >
+                          <span>Creteper</span>
+                          <ExternalLink size={11} />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span>Wails v2 · Go · React 19 · HeroUI v3</span>
+                        <span className="opacity-40">|</span>
+                        <span>MIT © 2026 Creteper</span>
+                      </div>
+                    </div>
+                  </Card.Content>
+                </Card>
+              </div>
             )}
 
             {/* Software-level General Preferences (Outside Group, Top of Sidebar) */}
