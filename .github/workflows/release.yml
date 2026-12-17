@@ -67,11 +67,6 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Run Go unit tests (amd64)
-        if: matrix.arch == 'amd64'
-        shell: pwsh
-        run: go test -v ./...
-
       - name: Install Wails CLI v2
         shell: pwsh
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
@@ -100,6 +95,11 @@ jobs:
         run: |
           wails build -clean -platform windows/${{ matrix.arch }} -nsis
           Get-ChildItem -Path build\bin | Select-Object Name, Length
+
+      - name: Run Go unit tests (amd64)
+        if: matrix.arch == 'amd64'
+        shell: pwsh
+        run: go test -v ./...
 
       - name: Package Windows ${{ matrix.arch }} artifacts
         shell: pwsh
@@ -156,10 +156,6 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Run Go unit tests (Linux)
-        shell: bash
-        run: go test -v -tags webkit2_41 ./...
-
       - name: Install Wails CLI v2
         shell: bash
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
@@ -179,6 +175,10 @@ jobs:
         run: |
           wails build -clean -platform linux/amd64 -tags webkit2_41
           ls -lh build/bin
+
+      - name: Run Go unit tests (Linux)
+        shell: bash
+        run: go test -v -tags webkit2_41 ./...
 
       - name: Package Linux tar.gz artifact
         shell: bash
