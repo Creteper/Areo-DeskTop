@@ -6,7 +6,9 @@ import {
   Chip,
   Input,
   Kbd,
+  ListBox,
   Modal,
+  Select,
   Separator,
   Switch,
   Tabs,
@@ -1519,96 +1521,62 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <Separator />
 
-                    {/* Default Search Engine Configuration (for `s <keyword>` and default fallback display) */}
-                    <div className="flex flex-col gap-3.5">
-                      <div className="flex items-center justify-between gap-4">
-                        <div>
-                          <div className="text-sm font-medium text-foreground">
-                            快捷命令 <code className="rounded bg-default px-1.5 py-0.5 font-mono text-xs text-accent">s 关键词</code> 默认搜索引擎
-                          </div>
-                          <div className="mt-0.5 text-xs text-muted">
-                            在启动器中输入 <code className="font-mono text-foreground">s 搜索内容</code> 时使用的搜索引擎。
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {(
-                            [
-                              { key: 'bing', label: 'Bing', icon: bingIcon },
-                              { key: 'google', label: 'Google', icon: googleIcon },
-                              { key: 'baidu', label: '百度', icon: baiduIcon },
-                              { key: 'bilibili', label: 'B站', icon: bilibiliIcon },
-                              { key: 'github', label: 'GitHub', icon: githubIcon },
-                            ] as const
-                          ).map((eng) => {
-                            const selected =
-                              (state.settings.launcherDefaultSearchEngine || 'bing') === eng.key;
-                            return (
-                              <Button
-                                key={eng.key}
-                                size="sm"
-                                variant={selected ? 'primary' : 'secondary'}
-                                onPress={() =>
-                                  updateSetting({ launcherDefaultSearchEngine: eng.key })
-                                }
-                              >
-                                <img
-                                  src={eng.icon}
-                                  alt={eng.label}
-                                  className={`h-3.5 w-3.5 object-contain ${
-                                    selected && eng.key === 'baidu' ? 'brightness-0 invert' : ''
-                                  }`}
-                                />
-                                <span>{eng.label}</span>
-                              </Button>
-                            );
-                          })}
+                    {/* Unified Default Search Engine Dropdown (HeroUI Select + ListBox) */}
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-medium text-foreground">默认搜索引擎</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          同时用于快捷命令{' '}
+                          <code className="rounded bg-default px-1.5 py-0.5 font-mono text-[11px] text-accent">
+                            s 关键词
+                          </code>{' '}
+                          与无本地匹配时自动显示的默认网页搜索。
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-4">
-                        <div>
-                          <div className="text-sm font-medium text-foreground">默认显示搜索引擎</div>
-                          <div className="mt-0.5 text-xs text-muted">
-                            直接输入关键词且本地匹配较少时，底部自动显示的默认网页搜索引擎。
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {(
-                            [
-                              { key: 'bing', label: 'Bing', icon: bingIcon },
-                              { key: 'google', label: 'Google', icon: googleIcon },
-                              { key: 'baidu', label: '百度', icon: baiduIcon },
-                              { key: 'bilibili', label: 'B站', icon: bilibiliIcon },
-                              { key: 'github', label: 'GitHub', icon: githubIcon },
-                              { key: 'none', label: '不显示', icon: null },
-                            ] as const
-                          ).map((eng) => {
-                            const selected =
-                              (state.settings.launcherFallbackSearchEngine || 'bing') === eng.key;
-                            return (
-                              <Button
-                                key={eng.key}
-                                size="sm"
-                                variant={selected ? 'primary' : 'secondary'}
-                                onPress={() =>
-                                  updateSetting({ launcherFallbackSearchEngine: eng.key })
-                                }
-                              >
-                                {eng.icon && (
+                      <Select
+                        aria-label="默认搜索引擎"
+                        className="w-[184px] shrink-0"
+                        value={state.settings.launcherDefaultSearchEngine || 'bing'}
+                        onChange={(val) => {
+                          if (!val) return;
+                          const nextEng = String(val);
+                          void updateSetting({
+                            launcherDefaultSearchEngine: nextEng,
+                            launcherFallbackSearchEngine: nextEng,
+                          });
+                        }}
+                      >
+                        <Select.Trigger>
+                          <Select.Value />
+                          <Select.Indicator />
+                        </Select.Trigger>
+                        <Select.Popover>
+                          <ListBox>
+                            {(
+                              [
+                                { key: 'bing', label: 'Bing 必应', icon: bingIcon },
+                                { key: 'google', label: 'Google 谷歌', icon: googleIcon },
+                                { key: 'baidu', label: '百度搜索', icon: baiduIcon },
+                                { key: 'bilibili', label: 'Bilibili', icon: bilibiliIcon },
+                                { key: 'github', label: 'GitHub', icon: githubIcon },
+                              ] as const
+                            ).map((eng) => (
+                              <ListBox.Item key={eng.key} id={eng.key} textValue={eng.label}>
+                                <span className="inline-flex items-center gap-2">
                                   <img
                                     src={eng.icon}
                                     alt={eng.label}
-                                    className={`h-3.5 w-3.5 object-contain ${
-                                      selected && eng.key === 'baidu' ? 'brightness-0 invert' : ''
-                                    }`}
+                                    className="h-4 w-4 shrink-0 object-contain"
                                   />
-                                )}
-                                <span>{eng.label}</span>
-                              </Button>
-                            );
-                          })}
-                        </div>
-                      </div>
+                                  <span>{eng.label}</span>
+                                </span>
+                                <ListBox.ItemIndicator />
+                              </ListBox.Item>
+                            ))}
+                          </ListBox>
+                        </Select.Popover>
+                      </Select>
                     </div>
 
                     <Separator />
