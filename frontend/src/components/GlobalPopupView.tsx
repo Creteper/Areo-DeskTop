@@ -6,9 +6,10 @@ import {
   CheckCircle2,
   Clock,
   Coffee,
-  LayoutDashboard,
+  Moon,
   PenTool,
   RotateCcw,
+  SkipForward,
   Sparkles,
 } from 'lucide-react';
 import { main } from '../../wailsjs/go/models';
@@ -19,9 +20,9 @@ interface GlobalPopupViewProps {
   payload: main.PopupPayload;
   snoozeMinutes: number;
   onStartFocusPill: () => void;
-  onDismissToTray: () => void;
+  onSkipBlock: (blockId: string) => void;
   onSnooze: () => void;
-  onOpenDashboard: () => void;
+  onRestToday: () => void;
 }
 
 function categoryIcon(category: string) {
@@ -43,16 +44,19 @@ export const GlobalPopupView: React.FC<GlobalPopupViewProps> = ({
   payload,
   snoozeMinutes,
   onStartFocusPill,
-  onDismissToTray,
+  onSkipBlock,
   onSnooze,
-  onOpenDashboard,
+  onRestToday,
 }) => {
   const { block } = payload;
   const meta = categoryMeta(block?.category || 'learn');
   const accent = block?.accentColor || meta.hex;
+  const isToast = payload.style === 'toast';
 
   const statusTag = payload.isPreview
-    ? '全局弹窗预览'
+    ? isToast
+      ? 'Toast 提醒预览'
+      : '全局弹窗预览'
     : payload.kind === 'snooze'
     ? '稍后提醒已到'
     : payload.kind === 'wrapup'
@@ -61,16 +65,94 @@ export const GlobalPopupView: React.FC<GlobalPopupViewProps> = ({
     ? '休息时间到了'
     : '新时段已开始';
 
+  const timeRangeLabel =
+    block?.startTime === block?.endTime
+      ? `${block?.startTime} 收尾`
+      : `${block?.startTime} – ${block?.endTime}`;
+
+  // Compact Desktop Toast Mode (416x176 positioned at top-center or any of 4 screen corners)
+  if (isToast) {
+    return (
+      <div className="animate-popup-spring flex h-full w-full bg-transparent text-foreground">
+        <Card className="flex h-full w-full flex-col justify-between overflow-hidden rounded-[20px] border border-border bg-surface p-0 shadow-none">
+          <Card.Content className="flex h-full w-full flex-col justify-between px-4 py-3.5">
+            <div className="drag-region flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Chip
+                  size="sm"
+                  variant="soft"
+                  color={meta.chipColor}
+                  className="tabular h-5 px-2 text-[10.5px] font-semibold"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {categoryIcon(block?.category)}
+                    <span>{timeRangeLabel}</span>
+                  </span>
+                </Chip>
+                <span className="truncate text-[11px] font-medium text-muted">{statusTag}</span>
+              </div>
+
+              <span className="tabular shrink-0 text-[11px] font-medium text-muted">
+                {payload.triggeredAt || '现在'}
+              </span>
+            </div>
+
+            <div className="my-1 flex min-w-0 flex-col gap-0.5">
+              <div className="truncate text-[15.5px] font-bold tracking-tight text-foreground">
+                {payload.title || block?.title}
+              </div>
+              <div className="truncate text-xs text-muted">
+                {payload.message || block?.description}
+              </div>
+            </div>
+
+            <div className="no-drag flex w-full items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5">
+                <Button size="sm" variant="primary" className="h-7 px-2.5 text-xs" onPress={onStartFocusPill}>
+                  <CheckCircle2 size={12.5} />
+                  <span>开始专注</span>
+                </Button>
+                <Button size="sm" variant="secondary" className="h-7 px-2.5 text-xs" onPress={onSnooze}>
+                  <Clock size={12} />
+                  <span>{snoozeMinutes}分后</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 px-2.5 text-xs"
+                  onPress={() => onSkipBlock(block?.id || '')}
+                >
+                  <SkipForward size={12} />
+                  <span>跳过</span>
+                </Button>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-[11.5px] text-muted hover:text-foreground"
+                onPress={onRestToday}
+              >
+                <Moon size={12} />
+                <span>今日休息</span>
+              </Button>
+            </div>
+          </Card.Content>
+        </Card>
+      </div>
+    );
+  }
+
+  // Standard Centered Modal Popup Mode (540x440)
   return (
-    <div className="flex h-full w-full bg-transparent text-foreground animate-popup-spring">
-      <Card className="flex h-full w-full flex-col justify-between overflow-hidden rounded-[24px] border border-white/[0.12] bg-[#141419] p-0 shadow-none">
+    <div className="animate-popup-spring flex h-full w-full bg-transparent text-foreground">
+      <Card className="flex h-full w-full flex-col justify-between overflow-hidden rounded-[24px] border border-border bg-surface p-0 shadow-none">
         <Card.Content className="flex h-full w-full flex-col justify-between px-6 py-5">
           {/* Top draggable header */}
           <div className="drag-region flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <BrandLogo size="sm" />
               <span className="h-3.5 w-px bg-white/15" />
-              <span className="text-xs font-medium text-zinc-300">{statusTag}</span>
+              <span className="text-xs font-medium text-muted">{statusTag}</span>
             </div>
 
             <Chip size="sm" variant="soft" color="default" className="tabular">
@@ -90,26 +172,22 @@ export const GlobalPopupView: React.FC<GlobalPopupViewProps> = ({
               >
                 <span className="inline-flex items-center gap-1.5">
                   {categoryIcon(block?.category)}
-                  <span>
-                    {block?.startTime === block?.endTime
-                      ? `${block?.startTime} 收尾`
-                      : `${block?.startTime} – ${block?.endTime}`}
-                  </span>
+                  <span>{timeRangeLabel}</span>
                   {block?.durationLabel && <span className="opacity-75">· {block.durationLabel}</span>}
                 </span>
               </Chip>
             </div>
 
-            <h1 className="text-[24px] font-bold tracking-tight leading-tight text-white">
+            <h1 className="text-[24px] font-bold tracking-tight leading-tight text-foreground">
               {payload.title || block?.title}
             </h1>
 
-            <p className="text-[13.5px] leading-relaxed text-zinc-300">
+            <p className="text-[13.5px] leading-relaxed text-muted">
               {payload.message || block?.description}
             </p>
 
             {block?.tip && (
-              <div className="flex items-start gap-2.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3.5 py-2.5 text-xs leading-relaxed text-zinc-300">
+              <div className="flex items-start gap-2.5 rounded-lg border border-border bg-surface-secondary px-3.5 py-2.5 text-xs leading-relaxed text-muted">
                 <Sparkles size={15} className="mt-0.5 shrink-0" style={{ color: accent }} />
                 <span>{block.tip}</span>
               </div>
@@ -129,8 +207,15 @@ export const GlobalPopupView: React.FC<GlobalPopupViewProps> = ({
                 <span>{snoozeMinutes} 分钟后</span>
               </Button>
 
-              <Button variant="tertiary" size="md" fullWidth className="w-full" onPress={onDismissToTray}>
-                <span>藏入托盘</span>
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                className="w-full"
+                onPress={() => onSkipBlock(block?.id || '')}
+              >
+                <SkipForward size={14} />
+                <span>跳过此阶段</span>
               </Button>
             </div>
 
@@ -138,11 +223,11 @@ export const GlobalPopupView: React.FC<GlobalPopupViewProps> = ({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 text-xs text-zinc-400 hover:text-zinc-100"
-                onPress={onOpenDashboard}
+                className="h-7 text-xs text-muted hover:text-foreground"
+                onPress={onRestToday}
               >
-                <LayoutDashboard size={13} />
-                <span>打开 Areo DeskTop 主面板</span>
+                <Moon size={13} />
+                <span>今日休息</span>
               </Button>
             </div>
           </div>

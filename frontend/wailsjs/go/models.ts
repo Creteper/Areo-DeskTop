@@ -4,6 +4,8 @@ export namespace main {
 	    startDate: string;
 	    autoStart: boolean;
 	    globalPopupEnabled: boolean;
+	    reminderStyle: string;
+	    toastPosition: string;
 	    soundEnabled: boolean;
 	    snoozeMinutes: number;
 	    workdaysOnly: boolean;
@@ -29,6 +31,8 @@ export namespace main {
 	        this.startDate = source["startDate"];
 	        this.autoStart = source["autoStart"];
 	        this.globalPopupEnabled = source["globalPopupEnabled"];
+	        this.reminderStyle = source["reminderStyle"];
+	        this.toastPosition = source["toastPosition"];
 	        this.soundEnabled = source["soundEnabled"];
 	        this.snoozeMinutes = source["snoozeMinutes"];
 	        this.workdaysOnly = source["workdaysOnly"];
@@ -113,6 +117,9 @@ export namespace main {
 	export class DailyLog {
 	    date: string;
 	    completedBlockIds: string[];
+	    skippedBlockIds: string[];
+	    uncheckedBlockIds: string[];
+	    rested: boolean;
 	    triggeredKeys: string[];
 	    todos: TodoItem[];
 	    reviews: ReviewItem[];
@@ -125,6 +132,9 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.date = source["date"];
 	        this.completedBlockIds = source["completedBlockIds"];
+	        this.skippedBlockIds = source["skippedBlockIds"];
+	        this.uncheckedBlockIds = source["uncheckedBlockIds"];
+	        this.rested = source["rested"];
 	        this.triggeredKeys = source["triggeredKeys"];
 	        this.todos = this.convertValues(source["todos"], TodoItem);
 	        this.reviews = this.convertValues(source["reviews"], ReviewItem);
@@ -271,6 +281,7 @@ export namespace main {
 	    triggerId: string;
 	    block: ScheduleBlock;
 	    kind: string;
+	    style: string;
 	    title: string;
 	    message: string;
 	    triggeredAt: string;
@@ -285,6 +296,7 @@ export namespace main {
 	        this.triggerId = source["triggerId"];
 	        this.block = this.convertValues(source["block"], ScheduleBlock);
 	        this.kind = source["kind"];
+	        this.style = source["style"];
 	        this.title = source["title"];
 	        this.message = source["message"];
 	        this.triggeredAt = source["triggeredAt"];
@@ -316,6 +328,9 @@ export namespace main {
 	    weekdayLabel: string;
 	    currentTime: string;
 	    scheduleActive: boolean;
+	    restedToday: boolean;
+	    totalStudyDays: number;
+	    currentStreakDays: number;
 	    daysUntilStart: number;
 	    activeBlock?: ScheduleBlock;
 	    activeProgress: number;
@@ -342,6 +357,9 @@ export namespace main {
 	        this.weekdayLabel = source["weekdayLabel"];
 	        this.currentTime = source["currentTime"];
 	        this.scheduleActive = source["scheduleActive"];
+	        this.restedToday = source["restedToday"];
+	        this.totalStudyDays = source["totalStudyDays"];
+	        this.currentStreakDays = source["currentStreakDays"];
 	        this.daysUntilStart = source["daysUntilStart"];
 	        this.activeBlock = this.convertValues(source["activeBlock"], ScheduleBlock);
 	        this.activeProgress = source["activeProgress"];

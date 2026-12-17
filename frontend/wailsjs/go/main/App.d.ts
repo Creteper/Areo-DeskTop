@@ -40,7 +40,11 @@ export function RebuildLauncherIndex():Promise<number>;
 
 export function ResetDefaultBlocks():Promise<main.AppState>;
 
+export function RestToday():Promise<main.AppState>;
+
 export function RestoreHiddenLauncherItems():Promise<main.AppState>;
+
+export function ResumeTodayFocus():Promise<main.AppState>;
 
 export function SaveBlocks(arg1:Array<main.ScheduleBlock>):Promise<main.AppState>;
 
@@ -53,6 +57,8 @@ export function SearchLauncher(arg1:string):Promise<Array<main.LauncherItem>>;
 export function SetPillHover(arg1:boolean):Promise<void>;
 
 export function SetWindowMode(arg1:string):Promise<void>;
+
+export function SkipCurrentBlock(arg1:string):Promise<main.AppState>;
 
 export function SnapPillTo(arg1:string):Promise<void>;
 

@@ -1,5 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Chip, Input, Separator, Switch, Tabs } from '@heroui/react';
+import {
+  Alert,
+  Button,
+  Card,
+  Chip,
+  Input,
+  Kbd,
+  ListBox,
+  Modal,
+  Select,
+  Separator,
+  Switch,
+  Tabs,
+} from '@heroui/react';
 import {
   Bell,
   BellRing,
@@ -11,9 +24,12 @@ import {
   Clock,
   Coffee,
   CornerDownLeft,
+  ExternalLink,
+  Info,
   Keyboard,
   ListTodo,
   Minus,
+  Moon,
   Palette,
   PenTool,
   PictureInPicture2,
@@ -31,6 +47,7 @@ import {
   X,
 } from 'lucide-react';
 import { main } from '../../wailsjs/go/models';
+import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 import logoIcon from '../assets/images/logo-icon.png';
 import baiduIcon from '../assets/images/engines/baidu.svg';
 import bilibiliIcon from '../assets/images/engines/bilibili.svg';
@@ -50,10 +67,12 @@ import {
   getLauncherStyleClasses,
   LauncherAppearanceConfig,
 } from './LauncherView';
+import { MonthlyActivityCard } from './MonthlyActivityCard';
 import { WeekTimelineView } from './WeekTimelineView';
 
 type TabKey =
   | 'preferences'
+  | 'about'
   | 'today'
   | 'review'
   | 'focus-settings'
@@ -61,7 +80,18 @@ type TabKey =
   | 'launcher-appearance';
 type TodayViewMode = 'list' | 'timeline';
 
-function formatRecordedHotkey(e: KeyboardEvent): string | null {
+function parseHotkeyTokens(spec: string): string[] {
+  return (spec || '')
+    .split('+')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function captureKeyPreview(e: KeyboardEvent): {
+  keys: string[];
+  combo: string | null;
+  valid: boolean;
+} {
   const mods: string[] = [];
   if (e.ctrlKey) mods.push('Ctrl');
   if (e.altKey) mods.push('Alt');
@@ -70,10 +100,19 @@ function formatRecordedHotkey(e: KeyboardEvent): string | null {
 
   const key = e.key;
   if (key === 'Control' || key === 'Alt' || key === 'Shift' || key === 'Meta') {
-    return null;
-  }
-  if (mods.length === 0) {
-    return null;
+    const label =
+      e.code === 'AltLeft'
+        ? 'LeftAlt'
+        : e.code === 'AltRight'
+        ? 'RightAlt'
+        : e.code === 'ControlLeft'
+        ? 'LeftCtrl'
+        : e.code === 'ControlRight'
+        ? 'RightCtrl'
+        : mods.length > 0
+        ? mods[mods.length - 1]
+        : key;
+    return { keys: mods.length > 1 ? mods : [label], combo: null, valid: false };
   }
 
   let mainKey = '';
@@ -96,10 +135,14 @@ function formatRecordedHotkey(e: KeyboardEvent): string | null {
   } else if (['-', '=', '[', ']', '\\', ';', "'", ',', '.', '/'].includes(key)) {
     mainKey = key;
   } else {
-    return null;
+    return { keys: [...mods, key], combo: null, valid: false };
   }
 
-  return [...mods, mainKey].join('+');
+  if (mods.length === 0) {
+    return { keys: [mainKey], combo: null, valid: false };
+  }
+  const all = [...mods, mainKey];
+  return { keys: all, combo: all.join('+'), valid: true };
 }
 
 interface DashboardViewProps {
@@ -111,6 +154,8 @@ interface DashboardViewProps {
   onRebuildLauncherIndex: () => Promise<void>;
   onRestoreHiddenLauncherItems: () => Promise<void>;
   onPreviewPopup: (blockId: string) => void;
+  onRestToday: () => Promise<void>;
+  onResumeTodayFocus: () => Promise<void>;
   onEnterPill: () => void;
   onHideToTray: () => void;
   onMinimize: () => void;
@@ -151,6 +196,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onRebuildLauncherIndex,
   onRestoreHiddenLauncherItems,
   onPreviewPopup,
+  onRestToday,
+  onResumeTodayFocus,
   onEnterPill,
   onHideToTray,
   onMinimize,
@@ -175,8 +222,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [editingBlocks, setEditingBlocks] = useState<main.ScheduleBlock[] | null>(null);
   const [showClosePrompt, setShowClosePrompt] = useState(false);
   const [rememberCloseChoice, setRememberCloseChoice] = useState(true);
-  const [recordingHotkey, setRecordingHotkey] = useState(false);
-  const [hotkeyRecordHint, setHotkeyRecordHint] = useState<string | null>(null);
+  const [showHotkeyModal, setShowHotkeyModal] = useState(false);
+  const [draftHotkeyKeys, setDraftHotkeyKeys] = useState<string[]>([]);
+  const [draftHotkeyCombo, setDraftHotkeyCombo] = useState<string | null>(null);
+  const [draftHotkeyValid, setDraftHotkeyValid] = useState(true);
+
+  const openHotkeyModal = () => {
+    const current = state.settings.launcherHotkey || 'Ctrl+Space';
+    setDraftHotkeyKeys(parseHotkeyTokens(current));
+    setDraftHotkeyCombo(current);
+    setDraftHotkeyValid(true);
+    setShowHotkeyModal(true);
+  };
 
   useEffect(() => {
     if (
@@ -184,6 +241,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       externalTab === 'review' ||
       externalTab === 'focus-settings' ||
       externalTab === 'preferences' ||
+      externalTab === 'about' ||
       externalTab === 'launcher-general' ||
       externalTab === 'launcher-appearance'
     ) {
@@ -192,34 +250,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   }, [externalTab, onConsumeExternalTab]);
 
-  // Listen for custom global hotkey recording inside Quick Launcher settings
+  // Listen for live key presses while the Flow-Launcher-style Hotkey Modal is open
   useEffect(() => {
-    if (!recordingHotkey) return;
+    if (!showHotkeyModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        setRecordingHotkey(false);
-        setHotkeyRecordHint(null);
+        setShowHotkeyModal(false);
         return;
       }
-      const combo = formatRecordedHotkey(e);
-      if (!combo) {
-        setHotkeyRecordHint('请至少配合 Ctrl / Alt / Shift / Win 之一再按主键');
-        return;
-      }
-      setRecordingHotkey(false);
-      setHotkeyRecordHint(null);
-      const next = main.AppSettings.createFrom({
-        ...state.settings,
-        launcherHotkey: combo,
-        launcherEnabled: true,
-      });
-      void onSaveSettings(next);
+      const captured = captureKeyPreview(e);
+      setDraftHotkeyKeys(captured.keys);
+      setDraftHotkeyCombo(captured.combo);
+      setDraftHotkeyValid(captured.valid);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [recordingHotkey, state.settings, onSaveSettings]);
+  }, [showHotkeyModal]);
 
   const todayLog = useMemo(() => {
     return (
@@ -237,6 +285,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const completedSet = useMemo(
     () => new Set(todayLog.completedBlockIds || []),
     [todayLog.completedBlockIds]
+  );
+
+  const skippedSet = useMemo(
+    () => new Set(todayLog.skippedBlockIds || []),
+    [todayLog.skippedBlockIds]
   );
 
   const enabledBlocks = useMemo(
@@ -435,7 +488,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <Separator className="opacity-45" />
 
-              {/* Top-level Preferences (Outside Focus Group) */}
+              {/* Top-level Root Items (Outside Groups: Preferences & About) */}
               <div className="no-drag flex w-full flex-col gap-1">
                 <button
                   type="button"
@@ -457,6 +510,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <Settings size={15} />
                     </span>
                     <span className="text-[13px] font-medium leading-none">首选项</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTab('about')}
+                  className={`group flex w-full cursor-pointer items-center justify-between rounded-[9px] px-2.5 py-2 text-left transition-colors duration-150 ${
+                    tab === 'about'
+                      ? 'bg-accent/18 text-white'
+                      : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                        tab === 'about'
+                          ? 'bg-accent text-white'
+                          : 'bg-white/[0.06] text-zinc-400 group-hover:text-zinc-100'
+                      }`}
+                    >
+                      <Info size={15} />
+                    </span>
+                    <span className="text-[13px] font-medium leading-none">关于</span>
                   </div>
                 </button>
               </div>
@@ -568,7 +644,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         status.scheduleActive ? 'bg-emerald-400' : 'bg-amber-400'
                       }`}
                     />
-                    {status.scheduleActive ? '后台守候中' : '等待生效'}
+                    {status.restedToday
+                      ? '今日休息中'
+                      : status.scheduleActive
+                      ? '全天提醒已开启'
+                      : '提醒已关闭'}
                   </span>
                   <span className="tabular text-[11.5px] font-semibold text-zinc-200">
                     {status.currentTime}
@@ -664,7 +744,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {/* Tab 1: Classic List View */}
                 <Tabs.Panel id="list" className="flex flex-col gap-3.5 p-0">
                   {/* Hero Focus Status Card */}
-                  <Card className="rounded-xl border border-white/[0.08] bg-[#16161c] p-0 shadow-none">
+                  <Card className="rounded-xl border border-border bg-surface p-0 shadow-none">
                     <Card.Content className="flex flex-row items-center justify-between gap-6 p-5">
                       <div className="flex min-w-0 flex-col gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -672,10 +752,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <Sparkles size={11} className="mr-1 inline" />
                             每日 5 小时高密度学习闭环
                           </Chip>
-                          {status.autoStartReg && (
-                            <Chip size="sm" variant="soft" color="default" className="text-[11px]">
-                              Windows 开机自启已开启
-                            </Chip>
+                          <Chip size="sm" variant="soft" color="success" className="tabular text-[11px]">
+                            累计学习 {status.totalStudyDays || 0} 天
+                          </Chip>
+                          {status.restedToday ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="h-6 px-2.5 text-[11px]"
+                              onPress={onResumeTodayFocus}
+                            >
+                              <Moon size={11} />
+                              <span>今日休息中 · 点击恢复</span>
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-[11px] text-muted hover:text-foreground"
+                              onPress={onRestToday}
+                            >
+                              <Moon size={11} />
+                              <span>今日休息</span>
+                            </Button>
                           )}
                         </div>
 
@@ -764,6 +863,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {(state.blocks || []).map((block) => {
                       const isActive = status.activeBlock?.id === block.id;
                       const isDone = completedSet.has(block.id);
+                      const isSkipped = skippedSet.has(block.id);
                       const meta = categoryMeta(block.category);
                       const blockTodos = (todayLog.todos || []).filter(
                         (t) => t.blockId === block.id
@@ -795,6 +895,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   className="mt-1 self-start text-[10.5px]"
                                 >
                                   进行中
+                                </Chip>
+                              )}
+                              {isSkipped && !isDone && (
+                                <Chip
+                                  size="sm"
+                                  variant="soft"
+                                  color="warning"
+                                  className="mt-1 self-start text-[10.5px]"
+                                >
+                                  已跳过
                                 </Chip>
                               )}
                             </div>
@@ -935,6 +1045,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       );
                     })}
                   </div>
+
+                  {/* GitHub-style Monthly Study Activity Heatmap */}
+                  <MonthlyActivityCard
+                    logs={state.logs || {}}
+                    todayDate={status.todayDate}
+                    totalStagesPerDay={Math.max(1, enabledBlocks.length)}
+                    totalStudyDays={status.totalStudyDays || 0}
+                    currentStreakDays={status.currentStreakDays || 0}
+                  />
                 </Tabs.Panel>
 
                 {/* Tab 2: 24-Hour Horizontal Layered Day Timeline View */}
@@ -1078,9 +1197,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Focus-Specific Settings (Inside Focus Group) */}
             {tab === 'focus-settings' && (
               <>
-                <Card className="rounded-xl border border-white/[0.08] bg-[#16161c] p-0 shadow-none">
+                <Card className="rounded-xl border border-border bg-surface p-0 shadow-none">
                   <Card.Header className="p-5 pb-2">
-                    <Card.Title className="flex items-center gap-2 text-base font-semibold text-white">
+                    <Card.Title className="flex items-center gap-2 text-base font-semibold text-foreground">
                       <SlidersHorizontal size={16} className="text-accent" />
                       <span>专注定时与提醒设置</span>
                     </Card.Title>
@@ -1089,41 +1208,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <Card.Content className="flex flex-col gap-3.5 p-5 pt-2">
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-sm font-medium text-white">自动提醒生效起始日期</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          从设定日期起按每日时段自动弹窗提醒。
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Input
-                          type="date"
-                          className="tabular w-36 text-xs"
-                          value={state.settings.startDate}
-                          onChange={(e) => updateSetting({ startDate: e.target.value })}
-                        />
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onPress={() => updateSetting({ startDate: status.todayDate })}
-                        >
-                          今天生效
-                        </Button>
-                      </div>
-                    </div>
-
-                    <Separator />
-
-                    <div className="flex items-center justify-between gap-4">
-                      <div>
-                        <div className="text-sm font-medium text-white">全局置顶弹窗提醒</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          每个专注时段开始与结束/午休时自动弹出全局置顶窗口，休眠唤醒后自动补检。
+                        <div className="text-sm font-medium text-foreground">全天专注提醒开关</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          开启后全天按每日时段自动提醒，且时段结束后自动勾选计入学习天数；关闭后不再提醒。
                         </div>
                       </div>
                       <Switch
                         isSelected={state.settings.globalPopupEnabled}
                         onChange={(checked) => updateSetting({ globalPopupEnabled: checked })}
-                        aria-label="全局置顶弹窗提醒"
+                        aria-label="全天专注提醒开关"
                       >
                         <Switch.Content>
                           <Switch.Control>
@@ -1135,11 +1228,91 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <Separator />
 
+                    {/* Reminder Presentation Style: Modal vs Desktop Toast */}
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-sm font-medium text-white">弹窗提示音</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          全局弹窗出现时自动播放柔和的和弦提示音。
+                        <div className="text-sm font-medium text-foreground">提醒展现方式</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          可选择醒目的居中大弹窗，或更轻巧不打断视线的桌面 Toast 提醒。
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {(
+                          [
+                            { key: 'modal', label: '大弹窗提醒' },
+                            { key: 'toast', label: 'Toast 轻提示' },
+                          ] as const
+                        ).map((opt) => (
+                          <Button
+                            key={opt.key}
+                            size="sm"
+                            variant={
+                              (state.settings.reminderStyle || 'modal') === opt.key
+                                ? 'primary'
+                                : 'secondary'
+                            }
+                            onPress={() => updateSetting({ reminderStyle: opt.key })}
+                          >
+                            {opt.label}
+                          </Button>
+                        ))}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => onPreviewPopup('')}
+                        >
+                          <BellRing size={13} />
+                          <span>预览</span>
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Toast Position Selector */}
+                    {(state.settings.reminderStyle || 'modal') === 'toast' && (
+                      <>
+                        <Separator />
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <div className="text-sm font-medium text-foreground">Toast 提醒位置</div>
+                            <div className="mt-0.5 text-xs text-muted">
+                              设置桌面 Toast 提醒弹出时停靠在屏幕上方居中或四角位置。
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(
+                              [
+                                { key: 'top-center', label: '上方居中' },
+                                { key: 'top-left', label: '左上角' },
+                                { key: 'top-right', label: '右上角' },
+                                { key: 'bottom-left', label: '左下角' },
+                                { key: 'bottom-right', label: '右下角' },
+                              ] as const
+                            ).map((pos) => (
+                              <Button
+                                key={pos.key}
+                                size="sm"
+                                variant={
+                                  (state.settings.toastPosition || 'top-center') === pos.key
+                                    ? 'primary'
+                                    : 'secondary'
+                                }
+                                onPress={() => updateSetting({ toastPosition: pos.key })}
+                              >
+                                {pos.label}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    <Separator />
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-medium text-foreground">提醒提示音</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          提醒出现时自动播放柔和的和弦提示音。
                         </div>
                       </div>
                       <div className="flex items-center gap-2.5">
@@ -1165,9 +1338,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-sm font-medium text-white">稍后提醒间隔</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          点击弹窗「稍后提醒」后再次弹出的分钟数。
+                        <div className="text-sm font-medium text-foreground">稍后提醒间隔</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          点击「稍后提醒」后再次弹出的分钟数。
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -1182,28 +1355,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </Button>
                         ))}
                       </div>
-                    </div>
-
-                    <Separator />
-
-                    <div className="flex items-center justify-between gap-4">
-                      <div>
-                        <div className="text-sm font-medium text-white">仅工作日提醒</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          关闭则每天均按计划弹窗；开启则自动跳过周六、周日。
-                        </div>
-                      </div>
-                      <Switch
-                        isSelected={state.settings.workdaysOnly}
-                        onChange={(checked) => updateSetting({ workdaysOnly: checked })}
-                        aria-label="仅工作日提醒"
-                      >
-                        <Switch.Content>
-                          <Switch.Control>
-                            <Switch.Thumb />
-                          </Switch.Control>
-                        </Switch.Content>
-                      </Switch>
                     </div>
                   </Card.Content>
                 </Card>
@@ -1351,158 +1502,109 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <Separator />
 
-                    {/* Preset + Custom Hotkey Recorder */}
-                    <div className="flex flex-col gap-3">
-                      <div className="flex items-center justify-between gap-4">
+                    {/* Flow-Launcher-style Hotkey Setting Row with HeroUI Kbd Keycaps */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={openHotkeyModal}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openHotkeyModal();
+                        }
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-border bg-surface-secondary px-4 py-3.5 transition-colors hover:border-white/20 hover:bg-surface-tertiary"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-default text-foreground">
+                          <Keyboard size={18} />
+                        </span>
                         <div>
-                          <div className="text-sm font-medium text-foreground">呼出快捷键</div>
+                          <div className="text-sm font-semibold text-foreground">
+                            打开 Areo 快速启动
+                          </div>
                           <div className="mt-0.5 text-xs text-muted">
-                            保留常用预设，也支持点击「自定义录制」绑定任意组合键（如 Alt+Q、Ctrl+K、Ctrl+Alt+Space）。
+                            点击设置显示/隐藏快速启动的全局快捷键。
                           </div>
                         </div>
-                        <Chip size="sm" variant="soft" color="accent" className="tabular h-6 px-2.5 text-xs font-semibold">
-                          当前：{state.settings.launcherHotkey || 'Ctrl+Space'}
-                        </Chip>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {(['Ctrl+Space', 'Alt+Space', 'Ctrl+Shift+Space'] as const).map((hk) => (
-                          <Button
-                            key={hk}
-                            size="sm"
-                            variant={
-                              !recordingHotkey &&
-                              (state.settings.launcherHotkey || 'Ctrl+Space') === hk
-                                ? 'primary'
-                                : 'secondary'
-                            }
-                            onPress={() => {
-                              setRecordingHotkey(false);
-                              setHotkeyRecordHint(null);
-                              updateSetting({ launcherHotkey: hk, launcherEnabled: true });
-                            }}
-                          >
-                            {hk}
-                          </Button>
-                        ))}
-
-                        <Button
-                          size="sm"
-                          variant={recordingHotkey ? 'primary' : 'secondary'}
-                          onPress={() => {
-                            setRecordingHotkey((v) => !v);
-                            setHotkeyRecordHint(null);
-                          }}
-                        >
-                          <Keyboard size={13} />
-                          <span>
-                            {recordingHotkey
-                              ? '正在监听按键...（按 Esc 取消）'
-                              : '自定义快捷键'}
-                          </span>
-                        </Button>
+                      <div className="flex shrink-0 items-center gap-1.5 rounded-xl border border-border bg-background/80 px-2.5 py-1.5">
+                        {state.settings.launcherEnabled ? (
+                          parseHotkeyTokens(state.settings.launcherHotkey || 'Ctrl+Space').map(
+                            (keyToken) => (
+                              <Kbd
+                                key={keyToken}
+                                className="min-w-[36px] justify-center rounded-md bg-accent/85 px-2.5 py-1 text-xs font-semibold text-white"
+                              >
+                                <Kbd.Content>{keyToken}</Kbd.Content>
+                              </Kbd>
+                            )
+                          )
+                        ) : (
+                          <span className="px-2 py-0.5 text-xs text-muted">未设置</span>
+                        )}
                       </div>
-
-                      {recordingHotkey && (
-                        <div className="rounded-xl border border-accent/60 bg-accent-soft px-3.5 py-2.5 text-xs text-foreground">
-                          {hotkeyRecordHint ||
-                            '请直接按下你想绑定的全局快捷键（需包含 Ctrl / Alt / Shift / Win 中至少一个修饰键 + 主键，按 Esc 取消）。'}
-                        </div>
-                      )}
                     </div>
 
                     <Separator />
 
-                    {/* Default Search Engine Configuration (for `s <keyword>` and default fallback display) */}
-                    <div className="flex flex-col gap-3.5">
-                      <div className="flex items-center justify-between gap-4">
-                        <div>
-                          <div className="text-sm font-medium text-foreground">
-                            快捷命令 <code className="rounded bg-default px-1.5 py-0.5 font-mono text-xs text-accent">s 关键词</code> 默认搜索引擎
-                          </div>
-                          <div className="mt-0.5 text-xs text-muted">
-                            在启动器中输入 <code className="font-mono text-foreground">s 搜索内容</code> 时使用的搜索引擎。
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {(
-                            [
-                              { key: 'bing', label: 'Bing', icon: bingIcon },
-                              { key: 'google', label: 'Google', icon: googleIcon },
-                              { key: 'baidu', label: '百度', icon: baiduIcon },
-                              { key: 'bilibili', label: 'B站', icon: bilibiliIcon },
-                              { key: 'github', label: 'GitHub', icon: githubIcon },
-                            ] as const
-                          ).map((eng) => {
-                            const selected =
-                              (state.settings.launcherDefaultSearchEngine || 'bing') === eng.key;
-                            return (
-                              <Button
-                                key={eng.key}
-                                size="sm"
-                                variant={selected ? 'primary' : 'secondary'}
-                                onPress={() =>
-                                  updateSetting({ launcherDefaultSearchEngine: eng.key })
-                                }
-                              >
-                                <img
-                                  src={eng.icon}
-                                  alt={eng.label}
-                                  className={`h-3.5 w-3.5 object-contain ${
-                                    selected && eng.key === 'baidu' ? 'brightness-0 invert' : ''
-                                  }`}
-                                />
-                                <span>{eng.label}</span>
-                              </Button>
-                            );
-                          })}
+                    {/* Unified Default Search Engine Dropdown (HeroUI Select + ListBox) */}
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-medium text-foreground">默认搜索引擎</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          同时用于快捷命令{' '}
+                          <code className="rounded bg-default px-1.5 py-0.5 font-mono text-[11px] text-accent">
+                            s 关键词
+                          </code>{' '}
+                          与无本地匹配时自动显示的默认网页搜索。
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-4">
-                        <div>
-                          <div className="text-sm font-medium text-foreground">默认显示搜索引擎</div>
-                          <div className="mt-0.5 text-xs text-muted">
-                            直接输入关键词且本地匹配较少时，底部自动显示的默认网页搜索引擎。
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {(
-                            [
-                              { key: 'bing', label: 'Bing', icon: bingIcon },
-                              { key: 'google', label: 'Google', icon: googleIcon },
-                              { key: 'baidu', label: '百度', icon: baiduIcon },
-                              { key: 'bilibili', label: 'B站', icon: bilibiliIcon },
-                              { key: 'github', label: 'GitHub', icon: githubIcon },
-                              { key: 'none', label: '不显示', icon: null },
-                            ] as const
-                          ).map((eng) => {
-                            const selected =
-                              (state.settings.launcherFallbackSearchEngine || 'bing') === eng.key;
-                            return (
-                              <Button
-                                key={eng.key}
-                                size="sm"
-                                variant={selected ? 'primary' : 'secondary'}
-                                onPress={() =>
-                                  updateSetting({ launcherFallbackSearchEngine: eng.key })
-                                }
-                              >
-                                {eng.icon && (
+                      <Select
+                        aria-label="默认搜索引擎"
+                        className="w-[184px] shrink-0"
+                        value={state.settings.launcherDefaultSearchEngine || 'bing'}
+                        onChange={(val) => {
+                          if (!val) return;
+                          const nextEng = String(val);
+                          void updateSetting({
+                            launcherDefaultSearchEngine: nextEng,
+                            launcherFallbackSearchEngine: nextEng,
+                          });
+                        }}
+                      >
+                        <Select.Trigger>
+                          <Select.Value />
+                          <Select.Indicator />
+                        </Select.Trigger>
+                        <Select.Popover>
+                          <ListBox>
+                            {(
+                              [
+                                { key: 'bing', label: 'Bing 必应', icon: bingIcon },
+                                { key: 'google', label: 'Google 谷歌', icon: googleIcon },
+                                { key: 'baidu', label: '百度搜索', icon: baiduIcon },
+                                { key: 'bilibili', label: 'Bilibili', icon: bilibiliIcon },
+                                { key: 'github', label: 'GitHub', icon: githubIcon },
+                              ] as const
+                            ).map((eng) => (
+                              <ListBox.Item key={eng.key} id={eng.key} textValue={eng.label}>
+                                <span className="inline-flex items-center gap-2">
                                   <img
                                     src={eng.icon}
                                     alt={eng.label}
-                                    className={`h-3.5 w-3.5 object-contain ${
-                                      selected && eng.key === 'baidu' ? 'brightness-0 invert' : ''
-                                    }`}
+                                    className="h-4 w-4 shrink-0 object-contain"
                                   />
-                                )}
-                                <span>{eng.label}</span>
-                              </Button>
-                            );
-                          })}
-                        </div>
-                      </div>
+                                  <span>{eng.label}</span>
+                                </span>
+                                <ListBox.ItemIndicator />
+                              </ListBox.Item>
+                            ))}
+                          </ListBox>
+                        </Select.Popover>
+                      </Select>
                     </div>
 
                     <Separator />
@@ -1840,6 +1942,130 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </>
             )}
 
+            {/* Root Page: About Areo DeskTop */}
+            {tab === 'about' && (
+              <div className="flex flex-col gap-4">
+                <Card className="rounded-2xl border border-border bg-surface p-0 shadow-none">
+                  <Card.Content className="flex flex-col items-center px-6 py-8 text-center">
+                    <img
+                      src={logoIcon}
+                      alt="Areo DeskTop"
+                      className="h-16 w-16 rounded-2xl object-contain"
+                    />
+
+                    <div className="mt-4 flex flex-col items-center gap-2">
+                      <BrandLogo size="md" />
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        <Chip size="sm" variant="soft" color="accent" className="tabular h-5 px-2 text-[11px]">
+                          v0.1.0
+                        </Chip>
+                        <Chip size="sm" variant="soft" color="default" className="h-5 px-2 text-[11px]">
+                          MIT License
+                        </Chip>
+                        <Chip size="sm" variant="soft" color="default" className="h-5 px-2 text-[11px]">
+                          Windows 10 / 11
+                        </Chip>
+                      </div>
+                    </div>
+
+                    <p className="mt-3 max-w-md text-sm leading-relaxed text-muted">
+                      一个软件搞定大部分快捷工具的 Windows 桌面效率软件。集快速启动、屏幕颜色吸管、颜色预览与全天专注提醒于一体。
+                    </p>
+
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onPress={() => BrowserOpenURL('https://github.com/Creteper')}
+                      >
+                        <img src={githubIcon} alt="GitHub" className="h-3.5 w-3.5 object-contain" />
+                        <span>Creteper</span>
+                        <ExternalLink size={12} />
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => BrowserOpenURL('https://github.com/Creteper/Areo-DeskTop')}
+                      >
+                        <span>GitHub 开源仓库</span>
+                        <ExternalLink size={12} />
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() =>
+                          BrowserOpenURL('https://github.com/Creteper/Areo-DeskTop/releases')
+                        }
+                      >
+                        <span>Releases 版本发布</span>
+                        <ExternalLink size={12} />
+                      </Button>
+                    </div>
+                  </Card.Content>
+                </Card>
+
+                <Card className="rounded-xl border border-border bg-surface p-0 shadow-none">
+                  <Card.Content className="flex flex-col gap-4 p-5">
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                      <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-surface-secondary p-3.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <Search size={14} className="text-accent" />
+                          <span>独立快速启动</span>
+                        </div>
+                        <p className="text-[11.5px] leading-relaxed text-muted">
+                          原生独立悬浮窗口、内存模糊检索、右键更多菜单、快捷网页搜索与实时数学计算。
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-surface-secondary p-3.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <Pipette size={14} className="text-sky-400" />
+                          <span>桌面效率工具</span>
+                        </div>
+                        <p className="text-[11.5px] leading-relaxed text-muted">
+                          原生 11×11 像素级屏幕颜色吸管与 HEX / RGB / HSL 快捷颜色实时预览复制。
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-surface-secondary p-3.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <CalendarClock size={14} className="text-emerald-400" />
+                          <span>专注计划与活跃</span>
+                        </div>
+                        <p className="text-[11.5px] leading-relaxed text-muted">
+                          大弹窗与桌面 Toast 双模式提醒、过时自动勾选、灵动岛浮窗与月度学习热力图。
+                        </p>
+                      </div>
+                    </div>
+
+                    <Separator />
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
+                      <div className="flex items-center gap-2">
+                        <span>作者：</span>
+                        <button
+                          type="button"
+                          onClick={() => BrowserOpenURL('https://github.com/Creteper')}
+                          className="inline-flex cursor-pointer items-center gap-1 font-semibold text-foreground transition-colors hover:text-accent"
+                        >
+                          <span>Creteper</span>
+                          <ExternalLink size={11} />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span>Wails v2 · Go · React 19 · HeroUI v3</span>
+                        <span className="opacity-40">|</span>
+                        <span>MIT © 2026 Creteper</span>
+                      </div>
+                    </div>
+                  </Card.Content>
+                </Card>
+              </div>
+            )}
+
             {/* Software-level General Preferences (Outside Group, Top of Sidebar) */}
             {tab === 'preferences' && (
               <>
@@ -1935,6 +2161,125 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </main>
       </div>
+
+      {/* Flow-Launcher-style Interactive Hotkey Recorder Modal (Official HeroUI Modal + Kbd + Alert) */}
+      <Modal isOpen={showHotkeyModal} onOpenChange={setShowHotkeyModal}>
+        <Modal.Backdrop variant="blur">
+          <Modal.Container placement="center" size="sm">
+            <Modal.Dialog className="rounded-2xl border border-border bg-surface p-0">
+              <Modal.Header className="px-6 pt-5 pb-2">
+                <Modal.Heading className="text-base font-bold text-foreground">
+                  打开 Areo 快速启动
+                </Modal.Heading>
+                <p className="mt-1 text-xs text-muted">按下您想要用于此功能的键。</p>
+              </Modal.Header>
+
+              <Modal.Body className="flex flex-col items-center gap-5 px-6 py-6">
+                {/* Large Centered Live Keycap Preview */}
+                <div className="flex min-h-[56px] items-center justify-center gap-2.5">
+                  {draftHotkeyKeys.length > 0 ? (
+                    draftHotkeyKeys.map((k, idx) => (
+                      <Kbd
+                        key={`${k}-${idx}`}
+                        className="min-w-[54px] justify-center rounded-lg bg-accent px-4 py-2 text-base font-bold text-white shadow-sm"
+                      >
+                        <Kbd.Content>{k}</Kbd.Content>
+                      </Kbd>
+                    ))
+                  ) : (
+                    <span className="text-sm text-muted">请按下组合键...</span>
+                  )}
+                </div>
+
+                {/* Preset Quick-Fill Row */}
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {(['Ctrl+Space', 'Alt+Space', 'Ctrl+Shift+Space'] as const).map((preset) => (
+                    <Button
+                      key={preset}
+                      size="sm"
+                      variant={draftHotkeyCombo === preset ? 'primary' : 'secondary'}
+                      className="h-7 px-2.5 text-[11.5px]"
+                      onPress={() => {
+                        setDraftHotkeyKeys(parseHotkeyTokens(preset));
+                        setDraftHotkeyCombo(preset);
+                        setDraftHotkeyValid(true);
+                      }}
+                    >
+                      {preset}
+                    </Button>
+                  ))}
+                </div>
+
+                {/* Invalid Hotkey Warning Banner (Official HeroUI Alert) */}
+                {!draftHotkeyValid && (
+                  <Alert status="warning" className="w-full">
+                    <Alert.Indicator />
+                    <Alert.Content>
+                      <Alert.Title className="text-xs font-medium">
+                        当前热键不可用。（需包含 Ctrl / Alt / Shift / Win 之一 + 主键）
+                      </Alert.Title>
+                    </Alert.Content>
+                  </Alert>
+                )}
+              </Modal.Body>
+
+              <Modal.Footer className="grid w-full grid-cols-4 gap-2 border-t border-border bg-surface-secondary/60 px-5 py-3.5">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  fullWidth
+                  className="w-full"
+                  isDisabled={!draftHotkeyValid || !draftHotkeyCombo}
+                  onPress={async () => {
+                    if (!draftHotkeyCombo) return;
+                    await updateSetting({
+                      launcherHotkey: draftHotkeyCombo,
+                      launcherEnabled: true,
+                    });
+                    setShowHotkeyModal(false);
+                  }}
+                >
+                  保存
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  fullWidth
+                  className="w-full"
+                  onPress={() => {
+                    setDraftHotkeyKeys(['Ctrl', 'Space']);
+                    setDraftHotkeyCombo('Ctrl+Space');
+                    setDraftHotkeyValid(true);
+                  }}
+                >
+                  重置
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  fullWidth
+                  className="w-full"
+                  onPress={async () => {
+                    await updateSetting({ launcherEnabled: false });
+                    setShowHotkeyModal(false);
+                  }}
+                >
+                  删除
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  fullWidth
+                  className="w-full"
+                  onPress={() => setShowHotkeyModal(false)}
+                >
+                  取消
+                </Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
 
       {/* First-click Red Close Button Prompt Dialog */}
       {showClosePrompt && (

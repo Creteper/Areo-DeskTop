@@ -287,21 +287,17 @@ func sortedBlocks(blocks []ScheduleBlock) []ScheduleBlock {
 	return cp
 }
 
+// isScheduleActiveForDate now follows a simple all-day master toggle:
+// when GlobalPopupEnabled is true (and today is not marked as Rested), reminders run all day every day;
+// when GlobalPopupEnabled is false, no reminders fire.
 func (a *App) isScheduleActiveForDate(now time.Time, settings AppSettings) (bool, int) {
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	if settings.StartDate != "" {
-		if startDate, err := time.ParseInLocation("2006-01-02", settings.StartDate, now.Location()); err == nil {
-			if today.Before(startDate) {
-				days := int(math.Ceil(startDate.Sub(today).Hours() / 24))
-				return false, days
-			}
-		}
+	if !settings.GlobalPopupEnabled {
+		return false, 0
 	}
-	if settings.WorkdaysOnly {
-		wd := now.Weekday()
-		if wd == time.Saturday || wd == time.Sunday {
-			return false, 0
-		}
+	state := a.ensureStore().Snapshot()
+	todayStr := now.Format("2006-01-02")
+	if log, ok := state.Logs[todayStr]; ok && log != nil && log.Rested {
+		return false, 0
 	}
 	return true, 0
 }
@@ -355,15 +351,68 @@ func (a *App) markTriggeredKey(todayStr string, key string) {
 	})
 }
 
-func isBlockCompletedToday(state AppState, todayStr string, blockID string) bool {
-	if log, ok := state.Logs[todayStr]; ok && log != nil {
-		for _, id := range log.CompletedBlockIDs {
-			if id == blockID {
-				return true
-			}
+func sliceContains(list []string, target string) bool {
+	for _, item := range list {
+		if item == target {
+			return true
 		}
 	}
 	return false
+}
+
+func removeFromSlice(list []string, target string) []string {
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if item != target {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func isBlockCompletedToday(state AppState, todayStr string, blockID string) bool {
+	if log, ok := state.Logs[todayStr]; ok && log != nil {
+		return sliceContains(log.CompletedBlockIDs, blockID)
+	}
+	return false
+}
+
+func isBlockSkippedToday(state AppState, todayStr string, blockID string) bool {
+	if log, ok := state.Logs[todayStr]; ok && log != nil {
+		return sliceContains(log.SkippedBlockIDs, blockID)
+	}
+	return false
+}
+
+func isBlockUncheckedToday(state AppState, todayStr string, blockID string) bool {
+	if log, ok := state.Logs[todayStr]; ok && log != nil {
+		return sliceContains(log.UncheckedBlockIDs, blockID)
+	}
+	return false
+}
+
+func computeStudyStats(state AppState, now time.Time) (totalDays int, streakDays int) {
+	activeDates := map[string]bool{}
+	for dateStr, log := range state.Logs {
+		if log != nil && len(log.CompletedBlockIDs) > 0 {
+			activeDates[dateStr] = true
+		}
+	}
+	totalDays = len(activeDates)
+	if totalDays == 0 {
+		return 0, 0
+	}
+
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	if !activeDates[day.Format("2006-01-02")] {
+		// Allow streak to continue from yesterday if today hasn't completed a block yet
+		day = day.AddDate(0, 0, -1)
+	}
+	for activeDates[day.Format("2006-01-02")] {
+		streakDays++
+		day = day.AddDate(0, 0, -1)
+	}
+	return totalDays, streakDays
 }
 
 func (a *App) evaluateSchedule(now time.Time) {
@@ -371,17 +420,52 @@ func (a *App) evaluateSchedule(now time.Time) {
 	if !state.Settings.GlobalPopupEnabled {
 		return
 	}
-	active, _ := a.isScheduleActiveForDate(now, state.Settings)
-	if !active {
+	todayStr := now.Format("2006-01-02")
+	if todayLog, ok := state.Logs[todayStr]; ok && todayLog != nil && todayLog.Rested {
 		return
 	}
 
-	todayStr := now.Format("2006-01-02")
 	allBlocks := sortedBlocks(state.Blocks)
 	enabled := make([]ScheduleBlock, 0, len(allBlocks))
 	for _, b := range allBlocks {
 		if b.Enabled {
 			enabled = append(enabled, b)
+		}
+	}
+
+	// 0. Auto-check any enabled focus block whose end time has already passed today
+	//    (unless explicitly skipped via "跳过此阶段" or manually unchecked by the user).
+	autoCheckedIDs := make([]string, 0)
+	for _, b := range enabled {
+		_, ok1 := parseHHMM(now, b.StartTime)
+		end, ok2 := parseHHMM(now, b.EndTime)
+		if !ok1 || !ok2 {
+			continue
+		}
+		if !now.Before(end) &&
+			!isBlockCompletedToday(state, todayStr, b.ID) &&
+			!isBlockSkippedToday(state, todayStr, b.ID) &&
+			!isBlockUncheckedToday(state, todayStr, b.ID) {
+			autoCheckedIDs = append(autoCheckedIDs, b.ID)
+		}
+	}
+	if len(autoCheckedIDs) > 0 {
+		updated, err := a.ensureStore().Update(func(st *AppState) error {
+			log := a.ensureStore().ensureLogLocked(todayStr)
+			for _, id := range autoCheckedIDs {
+				if !sliceContains(log.CompletedBlockIDs, id) &&
+					!sliceContains(log.SkippedBlockIDs, id) &&
+					!sliceContains(log.UncheckedBlockIDs, id) {
+					log.CompletedBlockIDs = append(log.CompletedBlockIDs, id)
+				}
+			}
+			return nil
+		})
+		if err == nil {
+			state = updated
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "areo:state-updated", updated)
+			}
 		}
 	}
 
@@ -392,10 +476,9 @@ func (a *App) evaluateSchedule(now time.Time) {
 			continue
 		}
 
-		// 1. Active slot reminder: triggers immediately at startTime, and also catches up
-		//    if the PC woke up from sleep anywhere inside [start, end) without having reminded yet.
+		// 1. Active slot reminder: triggers immediately at startTime, and catches up if PC woke up inside [start, end).
 		if !now.Before(start) && now.Before(end) {
-			if isBlockCompletedToday(state, todayStr, b.ID) {
+			if isBlockCompletedToday(state, todayStr, b.ID) || isBlockSkippedToday(state, todayStr, b.ID) {
 				continue
 			}
 			key := fmt.Sprintf("%s:start:%s", todayStr, b.ID)
@@ -784,9 +867,45 @@ func (a *App) centeredWindowRect(dipW, dipH int) (x, y, w, h int) {
 	return x, y, w, h
 }
 
+func (a *App) toastWindowRect(pos string) (x, y, w, h int) {
+	scale := GetWindowScaleFactor(appWindowTitle)
+	work, ok := GetWorkAreaForWindow(appWindowTitle)
+	w = scalePx(416, scale)
+	h = scalePx(176, scale)
+	margin := scalePx(18, scale)
+	if !ok {
+		return scalePx(200, scale), scalePx(24, scale), w, h
+	}
+	workL := int(work.Left)
+	workT := int(work.Top)
+	workR := int(work.Right)
+	workB := int(work.Bottom)
+
+	switch pos {
+	case "top-left":
+		return workL + margin, workT + margin, w, h
+	case "top-right":
+		return workR - w - margin, workT + margin, w, h
+	case "bottom-left":
+		return workL + margin, workB - h - margin, w, h
+	case "bottom-right":
+		return workR - w - margin, workB - h - margin, w, h
+	default: // "top-center"
+		return workL + (work.Width()-w)/2, workT + margin, w, h
+	}
+}
+
 func (a *App) showGlobalPopup(payload PopupPayload) {
 	CancelWindowAnimation()
 	wasVisible := IsWindowVisibleByTitle(appWindowTitle)
+	settings := a.ensureStore().Snapshot().Settings
+	if payload.Style == "" {
+		if settings.ReminderStyle == "toast" {
+			payload.Style = "toast"
+		} else {
+			payload.Style = "modal"
+		}
+	}
 
 	a.mu.Lock()
 	a.activePopup = &payload
@@ -802,27 +921,37 @@ func (a *App) showGlobalPopup(payload PopupPayload) {
 	wailsRuntime.EventsEmit(a.ctx, "areo:popup", payload)
 	wailsRuntime.EventsEmit(a.ctx, "areo:mode", "popup")
 
-	tx, ty, tw, th := a.centeredWindowRect(540, 440)
+	var tx, ty, tw, th int
+	var dipW, dipH int
+	if payload.Style == "toast" {
+		tx, ty, tw, th = a.toastWindowRect(settings.ToastPosition)
+		dipW, dipH = 416, 176
+	} else {
+		tx, ty, tw, th = a.centeredWindowRect(540, 440)
+		dipW, dipH = 540, 440
+	}
 
 	if wasVisible {
 		wailsRuntime.WindowUnminimise(a.ctx)
 		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, true)
 		go func() {
-			AnimateWindowRect(appWindowTitle, tx, ty, tw, th, true, 240*time.Millisecond)
+			AnimateWindowRect(appWindowTitle, tx, ty, tw, th, true, 220*time.Millisecond)
 			BringWindowToFront(appWindowTitle, true)
 			wailsRuntime.EventsEmit(a.ctx, "areo:popup", payload)
 		}()
 	} else {
 		wailsRuntime.WindowShow(a.ctx)
 		wailsRuntime.WindowUnminimise(a.ctx)
-		wailsRuntime.WindowSetSize(a.ctx, 540, 440)
-		wailsRuntime.WindowCenter(a.ctx)
+		wailsRuntime.WindowSetSize(a.ctx, dipW, dipH)
+		if payload.Style != "toast" {
+			wailsRuntime.WindowCenter(a.ctx)
+		}
 		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, true)
 		go func() {
-			time.Sleep(80 * time.Millisecond)
-			wailsRuntime.WindowCenter(a.ctx)
+			time.Sleep(60 * time.Millisecond)
+			AnimateWindowRect(appWindowTitle, tx, ty, tw, th, true, 0)
 			BringWindowToFront(appWindowTitle, true)
-			time.Sleep(160 * time.Millisecond)
+			time.Sleep(140 * time.Millisecond)
 			BringWindowToFront(appWindowTitle, true)
 			wailsRuntime.EventsEmit(a.ctx, "areo:popup", payload)
 		}()
@@ -888,12 +1017,22 @@ func (a *App) GetRuntimeStatus() RuntimeStatus {
 	}
 	a.mu.Unlock()
 
+	todayStr := now.Format("2006-01-02")
+	restedToday := false
+	if todayLog, ok := state.Logs[todayStr]; ok && todayLog != nil && todayLog.Rested {
+		restedToday = true
+	}
+	totalStudyDays, currentStreakDays := computeStudyStats(state, now)
+
 	return RuntimeStatus{
 		NowISO:                   now.Format(time.RFC3339),
-		TodayDate:                now.Format("2006-01-02"),
+		TodayDate:                todayStr,
 		WeekdayLabel:             weekdays[int(now.Weekday())],
 		CurrentTime:              now.Format("15:04:05"),
 		ScheduleActive:           active,
+		RestedToday:              restedToday,
+		TotalStudyDays:           totalStudyDays,
+		CurrentStreakDays:        currentStreakDays,
 		DaysUntilStart:           daysUntil,
 		ActiveBlock:              activeBlock,
 		ActiveProgress:           activeProgress,
@@ -947,20 +1086,94 @@ func (a *App) ResetDefaultBlocks() (AppState, error) {
 func (a *App) ToggleBlockCompleted(date string, blockID string) (AppState, error) {
 	return a.ensureStore().Update(func(state *AppState) error {
 		log := a.ensureStore().ensureLogLocked(date)
-		idx := -1
-		for i, id := range log.CompletedBlockIDs {
-			if id == blockID {
-				idx = i
-				break
+		if sliceContains(log.CompletedBlockIDs, blockID) {
+			log.CompletedBlockIDs = removeFromSlice(log.CompletedBlockIDs, blockID)
+			if !sliceContains(log.UncheckedBlockIDs, blockID) {
+				log.UncheckedBlockIDs = append(log.UncheckedBlockIDs, blockID)
 			}
-		}
-		if idx >= 0 {
-			log.CompletedBlockIDs = append(log.CompletedBlockIDs[:idx], log.CompletedBlockIDs[idx+1:]...)
 		} else {
 			log.CompletedBlockIDs = append(log.CompletedBlockIDs, blockID)
+			log.SkippedBlockIDs = removeFromSlice(log.SkippedBlockIDs, blockID)
+			log.UncheckedBlockIDs = removeFromSlice(log.UncheckedBlockIDs, blockID)
 		}
 		return nil
 	})
+}
+
+// SkipCurrentBlock marks a focus block as skipped for today (won't auto-check or re-remind)
+// and dismisses the active reminder popup/toast.
+func (a *App) SkipCurrentBlock(blockID string) (AppState, error) {
+	todayStr := time.Now().Format("2006-01-02")
+	updated, err := a.ensureStore().Update(func(state *AppState) error {
+		log := a.ensureStore().ensureLogLocked(todayStr)
+		if blockID != "" {
+			if !sliceContains(log.SkippedBlockIDs, blockID) {
+				log.SkippedBlockIDs = append(log.SkippedBlockIDs, blockID)
+			}
+			log.CompletedBlockIDs = removeFromSlice(log.CompletedBlockIDs, blockID)
+		}
+		return nil
+	})
+
+	a.mu.Lock()
+	a.activePopup = nil
+	if a.snoozeTimer != nil {
+		a.snoozeTimer.Stop()
+	}
+	a.windowMode = "dashboard"
+	a.mu.Unlock()
+
+	if a.ctx != nil {
+		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, false)
+		wailsRuntime.WindowHide(a.ctx)
+		wailsRuntime.EventsEmit(a.ctx, "areo:mode", "dashboard")
+		if err == nil {
+			wailsRuntime.EventsEmit(a.ctx, "areo:state-updated", updated)
+		}
+	}
+	return updated, err
+}
+
+// RestToday pauses all focus reminders and auto-checks for the rest of today only.
+func (a *App) RestToday() (AppState, error) {
+	todayStr := time.Now().Format("2006-01-02")
+	updated, err := a.ensureStore().Update(func(state *AppState) error {
+		log := a.ensureStore().ensureLogLocked(todayStr)
+		log.Rested = true
+		return nil
+	})
+
+	a.mu.Lock()
+	a.activePopup = nil
+	if a.snoozeTimer != nil {
+		a.snoozeTimer.Stop()
+	}
+	a.windowMode = "dashboard"
+	a.mu.Unlock()
+
+	if a.ctx != nil {
+		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, false)
+		wailsRuntime.WindowHide(a.ctx)
+		wailsRuntime.EventsEmit(a.ctx, "areo:mode", "dashboard")
+		if err == nil {
+			wailsRuntime.EventsEmit(a.ctx, "areo:state-updated", updated)
+		}
+	}
+	return updated, err
+}
+
+// ResumeTodayFocus cancels "今日休息" for today and resumes focus reminders & auto-checks.
+func (a *App) ResumeTodayFocus() (AppState, error) {
+	todayStr := time.Now().Format("2006-01-02")
+	updated, err := a.ensureStore().Update(func(state *AppState) error {
+		log := a.ensureStore().ensureLogLocked(todayStr)
+		log.Rested = false
+		return nil
+	})
+	if err == nil && a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:state-updated", updated)
+	}
+	return updated, err
 }
 
 func (a *App) AddTodo(date string, blockID string, title string) (AppState, error) {

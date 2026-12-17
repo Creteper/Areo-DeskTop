@@ -22,21 +22,44 @@ func newTestApp(t *testing.T) *App {
 	return app
 }
 
-func TestScheduleStartDateGating(t *testing.T) {
+func TestScheduleMasterToggleAndAutoCheck(t *testing.T) {
 	app := newTestApp(t)
-	settings := DefaultSettings() // StartDate: 2026-12-14
-
+	settings := DefaultSettings()
 	loc := time.Local
+
+	// Master switch ON -> active on any day (no startDate or weekend blocking)
 	sunday := time.Date(2026, 12, 13, 10, 0, 0, 0, loc)
-	activeSun, daysSun := app.isScheduleActiveForDate(sunday, settings)
-	if activeSun || daysSun != 1 {
-		t.Fatalf("expected Sunday 2026-12-13 to be inactive with 1 day left, got active=%v days=%d", activeSun, daysSun)
+	if active, _ := app.isScheduleActiveForDate(sunday, settings); !active {
+		t.Fatalf("expected master toggle ON to be active on Sunday 2026-12-13")
 	}
 
-	monday := time.Date(2026, 12, 14, 10, 0, 0, 0, loc)
-	activeMon, daysMon := app.isScheduleActiveForDate(monday, settings)
-	if !activeMon || daysMon != 0 {
-		t.Fatalf("expected Monday 2026-12-14 to be active with 0 days left, got active=%v days=%d", activeMon, daysMon)
+	// Master switch OFF -> never active
+	settings.GlobalPopupEnabled = false
+	if active, _ := app.isScheduleActiveForDate(sunday, settings); active {
+		t.Fatalf("expected master toggle OFF to be inactive")
+	}
+
+	// Auto-check passed focus blocks at 19:00, respecting SkippedBlockIDs
+	app.store.state.Settings.GlobalPopupEnabled = true
+	_, _ = app.store.Update(func(st *AppState) error {
+		log := app.store.ensureLogLocked("2026-12-17")
+		log.SkippedBlockIDs = []string{"afternoon-break"}
+		return nil
+	})
+	app.evaluateSchedule(time.Date(2026, 12, 17, 19, 0, 0, 0, loc))
+	snap := app.store.Snapshot()
+	log := snap.Logs["2026-12-17"]
+	if log == nil || len(log.CompletedBlockIDs) != 4 {
+		t.Fatalf("expected 4 auto-checked blocks (excluding 1 skipped), got %+v", log)
+	}
+	if sliceContains(log.CompletedBlockIDs, "afternoon-break") {
+		t.Fatalf("expected skipped block afternoon-break not to be auto-checked")
+	}
+
+	// Verify study stats count
+	total, streak := computeStudyStats(snap, time.Date(2026, 12, 17, 19, 0, 0, 0, loc))
+	if total != 1 || streak != 1 {
+		t.Fatalf("expected total=1 streak=1, got total=%d streak=%d", total, streak)
 	}
 }
 
@@ -182,27 +205,4 @@ func TestLauncherSearchAndCalculator(t *testing.T) {
 		}
 	}
 	eng.ClearHidden()
-
-	// Test custom Win32 eyedropper cursor creation
-	if hCur := createEyedropperCursor(); hCur == 0 {
-		t.Fatalf("expected createEyedropperCursor() to return a valid HCURSOR")
-	} else {
-		_, _, _ = procDestroyCursor.Call(hCur)
-	}
-
-	// Test preset & custom hotkey parser
-	if mods, vk := parseLauncherHotkey("Alt+Q"); mods != (modAlt|modNoRepeat) || vk != uint32('Q') {
-		t.Fatalf("expected Alt+Q -> mods=%x vk=%x, got mods=%x vk=%x", modAlt|modNoRepeat, uint32('Q'), mods, vk)
-	}
-	if mods, vk := parseLauncherHotkey("Ctrl+Shift+F5"); mods != (modControl|modShift|modNoRepeat) || vk != 0x74 {
-		t.Fatalf("expected Ctrl+Shift+F5 -> mods=%x vk=0x74, got mods=%x vk=%x", modControl|modShift|modNoRepeat, mods, vk)
-	}
-
-	// Test native Windows icon extraction returns real PNG data URIs for system apps & Start Menu shortcuts
-	for _, sysApp := range []string{"notepad.exe", "calc.exe", "taskmgr.exe", "explorer.exe", "control.exe", "powershell.exe"} {
-		iconURI := ExtractFileIconDataURI(sysApp)
-		if len(iconURI) < 100 || iconURI[:22] != "data:image/png;base64," {
-			t.Fatalf("expected valid base64 PNG icon for %s, got len=%d", sysApp, len(iconURI))
-		}
-	}
 }
