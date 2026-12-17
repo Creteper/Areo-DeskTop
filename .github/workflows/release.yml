@@ -1,4 +1,4 @@
-name: Release Windows Build
+name: Release Multi-Platform Build
 
 on:
   push:
@@ -7,41 +7,52 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0)'
+        description: 'Release tag (e.g. v0.2.0)'
         required: true
-        default: 'v0.1.0'
+        default: 'v0.2.0'
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    name: Build Windows Installer & Portable
+  meta:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - name: Resolve tag and semantic version
+        id: resolve
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          if [[ "$TAG" != v* ]]; then
+            TAG="v$TAG"
+          fi
+          VER="${TAG#v}"
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            VER="0.1.0"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    name: Build Windows (${{ matrix.arch }})
+    needs: meta
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Resolve release tag and version
-        id: meta
-        shell: pwsh
-        run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $tag = "${{ github.event.inputs.tag }}"
-          } else {
-            $tag = "${{ github.ref_name }}"
-          }
-          if (-not $tag.StartsWith("v")) {
-            $tag = "v$tag"
-          }
-          $ver = $tag.TrimStart("v")
-          # Ensure 3-part semantic version for Windows VIProductVersion
-          if ($ver -notmatch '^\d+\.\d+\.\d+$') {
-            $ver = "0.1.0"
-          }
-          echo "tag=$tag" >> $env:GITHUB_OUTPUT
-          echo "version=$ver" >> $env:GITHUB_OUTPUT
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -56,7 +67,8 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Run Go unit tests
+      - name: Run Go unit tests (amd64)
+        if: matrix.arch == 'amd64'
         shell: pwsh
         run: go test -v ./...
 
@@ -80,19 +92,20 @@ jobs:
         shell: pwsh
         run: |
           $json = Get-Content -Raw -Path wails.json | ConvertFrom-Json
-          $json.info.productVersion = "${{ steps.meta.outputs.version }}"
+          $json.info.productVersion = "${{ needs.meta.outputs.version }}"
           $json | ConvertTo-Json -Depth 10 | Set-Content -Path wails.json -Encoding utf8
 
-      - name: Build Windows portable binary and NSIS installer
+      - name: Build Windows ${{ matrix.arch }} portable binary & NSIS installer
         shell: pwsh
         run: |
-          wails build -clean -nsis
+          wails build -clean -platform windows/${{ matrix.arch }} -nsis
           Get-ChildItem -Path build\bin | Select-Object Name, Length
 
-      - name: Package release artifacts & SHA256SUMS
+      - name: Package Windows ${{ matrix.arch }} artifacts
         shell: pwsh
         run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
+          $tag = "${{ needs.meta.outputs.tag }}"
+          $arch = "${{ matrix.arch }}"
           New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
 
           $portableSrc = "build\bin\Areo DeskTop.exe"
@@ -105,33 +118,123 @@ jobs:
             throw "NSIS installer not found in build\bin"
           }
 
-          $portableDst = "release-artifacts\Areo-DeskTop-$tag-windows-amd64-portable.exe"
-          $installerDst = "release-artifacts\Areo-DeskTop-$tag-windows-amd64-installer.exe"
-
-          Copy-Item -Path $portableSrc -Destination $portableDst
-          Copy-Item -Path $installerSrc.FullName -Destination $installerDst
-
-          $hashes = Get-ChildItem -Path release-artifacts -Filter "*.exe" | ForEach-Object {
-            $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$h  $($_.Name)"
-          }
-          $hashes | Set-Content -Path release-artifacts\SHA256SUMS.txt -Encoding utf8
+          Copy-Item -Path $portableSrc -Destination "release-artifacts\Areo-DeskTop-$tag-windows-$arch-portable.exe"
+          Copy-Item -Path $installerSrc.FullName -Destination "release-artifacts\Areo-DeskTop-$tag-windows-$arch-installer.exe"
           Get-ChildItem -Path release-artifacts | Select-Object Name, Length
 
-      - name: Publish GitHub Release
+      - name: Upload Windows ${{ matrix.arch }} artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: release-artifacts/*.exe
+
+  build-linux:
+    name: Build Linux (amd64)
+    needs: meta
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install GTK3 & WebKit2GTK 4.1 dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config build-essential
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run Go unit tests (Linux)
+        shell: bash
+        run: go test -v -tags webkit2_41 ./...
+
+      - name: Install Wails CLI v2
+        shell: bash
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+
+      - name: Sync version into wails.json
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("wails.json", "utf8"));
+            cfg.info.productVersion = process.argv[1];
+            fs.writeFileSync("wails.json", JSON.stringify(cfg, null, 2) + "\n");
+          ' "${{ needs.meta.outputs.version }}"
+
+      - name: Build Linux amd64 binary
+        shell: bash
+        run: |
+          wails build -clean -platform linux/amd64 -tags webkit2_41
+          ls -lh build/bin
+
+      - name: Package Linux tar.gz artifact
+        shell: bash
+        run: |
+          TAG="${{ needs.meta.outputs.tag }}"
+          mkdir -p release-artifacts stage/Areo-DeskTop
+          cp "build/bin/Areo DeskTop" stage/Areo-DeskTop/areo-desktop
+          chmod +x stage/Areo-DeskTop/areo-desktop
+          cp README.md LICENSE stage/Areo-DeskTop/
+          tar -czf "release-artifacts/Areo-DeskTop-${TAG}-linux-amd64.tar.gz" -C stage Areo-DeskTop
+          ls -lh release-artifacts
+
+      - name: Upload Linux amd64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-amd64
+          path: release-artifacts/*.tar.gz
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [meta, build-windows, build-linux]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd all-artifacts
+          sha256sum *.exe *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: Areo DeskTop ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: Areo DeskTop ${{ needs.meta.outputs.tag }}
           generate_release_notes: true
           body: |
-            ## Areo DeskTop ${{ steps.meta.outputs.tag }}
+            ## Areo DeskTop ${{ needs.meta.outputs.tag }}
 
-            一个软件搞定大部分快捷工具的 Windows 桌面效率软件。
+            一个软件搞定大部分快捷工具的桌面效率软件。
 
             ### 下载说明
-            - **安装版（推荐）**：`Areo-DeskTop-${{ steps.meta.outputs.tag }}-windows-amd64-installer.exe` — 支持自定义安装路径（自动创建 `Areo DeskTop` 子目录），安装完成后自动打开软件设置面板。
-            - **便携版**：`Areo-DeskTop-${{ steps.meta.outputs.tag }}-windows-amd64-portable.exe` — 单文件免安装，双击即用。
+            - **Windows x64（安装版 · 推荐）**：`Areo-DeskTop-${{ needs.meta.outputs.tag }}-windows-amd64-installer.exe`
+            - **Windows x64（便携版）**：`Areo-DeskTop-${{ needs.meta.outputs.tag }}-windows-amd64-portable.exe`
+            - **Windows ARM64（安装版）**：`Areo-DeskTop-${{ needs.meta.outputs.tag }}-windows-arm64-installer.exe`
+            - **Windows ARM64（便携版）**：`Areo-DeskTop-${{ needs.meta.outputs.tag }}-windows-arm64-portable.exe`
+            - **Linux x64（GTK3 / WebKit2GTK 4.1）**：`Areo-DeskTop-${{ needs.meta.outputs.tag }}-linux-amd64.tar.gz`
+            - **校验文件**：`SHA256SUMS.txt`
           files: |
-            release-artifacts/*.exe
-            release-artifacts/SHA256SUMS.txt
+            all-artifacts/*.exe
+            all-artifacts/*.tar.gz
+            all-artifacts/SHA256SUMS.txt

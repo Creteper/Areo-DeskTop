@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
@@ -80,6 +81,10 @@ func main() {
 				DisableWindowIcon:                 true,
 				WebviewUserDataPath:               userDataDir,
 			},
+			Linux: &linux.Options{
+				WindowIsTranslucent: true,
+				WebviewGpuPolicy:    linux.WebviewGpuPolicyAlways,
+			},
 			Bind: []interface{}{
 				launcherApp,
 			},
@@ -122,6 +127,10 @@ func main() {
 			Theme:                             windows.Dark,
 			DisableWindowIcon:                 false,
 			OnResume:                          app.onSystemResume,
+		},
+		Linux: &linux.Options{
+			WindowIsTranslucent: true,
+			WebviewGpuPolicy:    linux.WebviewGpuPolicyAlways,
 		},
 		Bind: []interface{}{
 			app,
