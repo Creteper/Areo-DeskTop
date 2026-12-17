@@ -22,21 +22,44 @@ func newTestApp(t *testing.T) *App {
 	return app
 }
 
-func TestScheduleStartDateGating(t *testing.T) {
+func TestScheduleMasterToggleAndAutoCheck(t *testing.T) {
 	app := newTestApp(t)
-	settings := DefaultSettings() // StartDate: 2026-12-14
-
+	settings := DefaultSettings()
 	loc := time.Local
+
+	// Master switch ON -> active on any day (no startDate or weekend blocking)
 	sunday := time.Date(2026, 12, 13, 10, 0, 0, 0, loc)
-	activeSun, daysSun := app.isScheduleActiveForDate(sunday, settings)
-	if activeSun || daysSun != 1 {
-		t.Fatalf("expected Sunday 2026-12-13 to be inactive with 1 day left, got active=%v days=%d", activeSun, daysSun)
+	if active, _ := app.isScheduleActiveForDate(sunday, settings); !active {
+		t.Fatalf("expected master toggle ON to be active on Sunday 2026-12-13")
 	}
 
-	monday := time.Date(2026, 12, 14, 10, 0, 0, 0, loc)
-	activeMon, daysMon := app.isScheduleActiveForDate(monday, settings)
-	if !activeMon || daysMon != 0 {
-		t.Fatalf("expected Monday 2026-12-14 to be active with 0 days left, got active=%v days=%d", activeMon, daysMon)
+	// Master switch OFF -> never active
+	settings.GlobalPopupEnabled = false
+	if active, _ := app.isScheduleActiveForDate(sunday, settings); active {
+		t.Fatalf("expected master toggle OFF to be inactive")
+	}
+
+	// Auto-check passed focus blocks at 19:00, respecting SkippedBlockIDs
+	app.store.state.Settings.GlobalPopupEnabled = true
+	_, _ = app.store.Update(func(st *AppState) error {
+		log := app.store.ensureLogLocked("2026-12-17")
+		log.SkippedBlockIDs = []string{"afternoon-break"}
+		return nil
+	})
+	app.evaluateSchedule(time.Date(2026, 12, 17, 19, 0, 0, 0, loc))
+	snap := app.store.Snapshot()
+	log := snap.Logs["2026-12-17"]
+	if log == nil || len(log.CompletedBlockIDs) != 4 {
+		t.Fatalf("expected 4 auto-checked blocks (excluding 1 skipped), got %+v", log)
+	}
+	if sliceContains(log.CompletedBlockIDs, "afternoon-break") {
+		t.Fatalf("expected skipped block afternoon-break not to be auto-checked")
+	}
+
+	// Verify study stats count
+	total, streak := computeStudyStats(snap, time.Date(2026, 12, 17, 19, 0, 0, 0, loc))
+	if total != 1 || streak != 1 {
+		t.Fatalf("expected total=1 streak=1, got total=%d streak=%d", total, streak)
 	}
 }
 

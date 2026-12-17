@@ -18,12 +18,15 @@ import {
   QuitApp,
   RebuildLauncherIndex,
   ResetDefaultBlocks,
+  RestToday,
   RestoreHiddenLauncherItems,
+  ResumeTodayFocus,
   SaveBlocks,
   SaveSettings,
   SearchLauncher,
   SetPillHover,
   SetWindowMode,
+  SkipCurrentBlock,
   SnoozePopup,
   ToggleBlockCompleted,
   ToggleReviewResolved,
@@ -135,6 +138,13 @@ function App() {
       setExternalTab(tabName);
     });
 
+    const offStateUpdated = EventsOn('areo:state-updated', (updated: main.AppState) => {
+      if (isLauncherWindowRef.current) return;
+      if (updated) {
+        setState(main.AppState.createFrom(updated));
+      }
+    });
+
     const timer = setInterval(async () => {
       if (isLauncherWindowRef.current) return;
       try {
@@ -158,6 +168,7 @@ function App() {
       offMode();
       offPillState();
       offNavigate();
+      offStateUpdated();
       clearInterval(timer);
     };
   }, [refreshAll, activatePopup]);
@@ -242,9 +253,19 @@ function App() {
             payload={popup}
             snoozeMinutes={state?.settings?.snoozeMinutes || 5}
             onStartFocusPill={() => DismissPopup(true)}
-            onDismissToTray={() => DismissPopup(false)}
+            onSkipBlock={async (blockId) => {
+              const updated = await SkipCurrentBlock(blockId);
+              setState(updated);
+              const rt = await GetRuntimeStatus();
+              setStatus(rt);
+            }}
             onSnooze={() => SnoozePopup(state?.settings?.snoozeMinutes || 5)}
-            onOpenDashboard={() => SetWindowMode('dashboard')}
+            onRestToday={async () => {
+              const updated = await RestToday();
+              setState(updated);
+              const rt = await GetRuntimeStatus();
+              setStatus(rt);
+            }}
           />
         </motion.div>
       ) : windowMode === 'pill' ? (
@@ -294,6 +315,20 @@ function App() {
               showToast('已恢复全部被隐藏的快速启动项');
             }}
             onPreviewPopup={(blockId) => TriggerPreviewPopup(blockId)}
+            onRestToday={async () => {
+              const updated = await RestToday();
+              setState(updated);
+              const rt = await GetRuntimeStatus();
+              setStatus(rt);
+              showToast('已开启今日休息，今天剩余时段不再提醒');
+            }}
+            onResumeTodayFocus={async () => {
+              const updated = await ResumeTodayFocus();
+              setState(updated);
+              const rt = await GetRuntimeStatus();
+              setStatus(rt);
+              showToast('已恢复今日专注提醒');
+            }}
             onEnterPill={() => SetWindowMode('pill')}
             onHideToTray={() => HideToTray()}
             onMinimize={() => MinimizeWindow()}

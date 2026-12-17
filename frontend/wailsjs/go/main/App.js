@@ -78,8 +78,16 @@ export function ResetDefaultBlocks() {
   return window['go']['main']['App']['ResetDefaultBlocks']();
 }
 
+export function RestToday() {
+  return window['go']['main']['App']['RestToday']();
+}
+
 export function RestoreHiddenLauncherItems() {
   return window['go']['main']['App']['RestoreHiddenLauncherItems']();
+}
+
+export function ResumeTodayFocus() {
+  return window['go']['main']['App']['ResumeTodayFocus']();
 }
 
 export function SaveBlocks(arg1) {
@@ -104,6 +112,10 @@ export function SetPillHover(arg1) {
 
 export function SetWindowMode(arg1) {
   return window['go']['main']['App']['SetWindowMode'](arg1);
+}
+
+export function SkipCurrentBlock(arg1) {
+  return window['go']['main']['App']['SkipCurrentBlock'](arg1);
 }
 
 export function SnapPillTo(arg1) {

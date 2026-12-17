@@ -43,8 +43,10 @@ type TimelineItem struct {
 type AppSettings struct {
 	StartDate             string `json:"startDate"` // YYYY-MM-DD, default 2026-12-14 (Next Monday)
 	AutoStart             bool   `json:"autoStart"`
-	GlobalPopupEnabled    bool   `json:"globalPopupEnabled"`
-	SoundEnabled          bool   `json:"soundEnabled"`
+	GlobalPopupEnabled           bool   `json:"globalPopupEnabled"`
+	ReminderStyle                string `json:"reminderStyle"` // "modal" | "toast"
+	ToastPosition                string `json:"toastPosition"` // "top-center" | "top-left" | "top-right" | "bottom-left" | "bottom-right"
+	SoundEnabled                 bool   `json:"soundEnabled"`
 	SnoozeMinutes         int    `json:"snoozeMinutes"`
 	WorkdaysOnly          bool   `json:"workdaysOnly"`
 	MinimizeToTrayOnClose bool   `json:"minimizeToTrayOnClose"`
@@ -64,6 +66,9 @@ type AppSettings struct {
 type DailyLog struct {
 	Date              string       `json:"date"`
 	CompletedBlockIDs []string     `json:"completedBlockIds"`
+	SkippedBlockIDs   []string     `json:"skippedBlockIds"`
+	UncheckedBlockIDs []string     `json:"uncheckedBlockIds"`
+	Rested            bool         `json:"rested"`
 	TriggeredKeys     []string     `json:"triggeredKeys"`
 	Todos             []TodoItem   `json:"todos"`
 	Reviews           []ReviewItem `json:"reviews"`
@@ -82,7 +87,8 @@ type AppState struct {
 type PopupPayload struct {
 	TriggerID   string        `json:"triggerId"`
 	Block       ScheduleBlock `json:"block"`
-	Kind        string        `json:"kind"` // start | break | wrapup | snooze | preview
+	Kind        string        `json:"kind"`  // start | break | wrapup | snooze | preview
+	Style       string        `json:"style"` // modal | toast
 	Title       string        `json:"title"`
 	Message     string        `json:"message"`
 	TriggeredAt string        `json:"triggeredAt"`
@@ -99,8 +105,11 @@ type RuntimeStatus struct {
 	TodayDate        string         `json:"todayDate"`
 	WeekdayLabel     string         `json:"weekdayLabel"`
 	CurrentTime      string         `json:"currentTime"`
-	ScheduleActive   bool           `json:"scheduleActive"`
-	DaysUntilStart   int            `json:"daysUntilStart"`
+	ScheduleActive           bool           `json:"scheduleActive"`
+	RestedToday              bool           `json:"restedToday"`
+	TotalStudyDays           int            `json:"totalStudyDays"`
+	CurrentStreakDays        int            `json:"currentStreakDays"`
+	DaysUntilStart           int            `json:"daysUntilStart"`
 	ActiveBlock      *ScheduleBlock `json:"activeBlock"`
 	ActiveProgress   float64        `json:"activeProgress"`
 	RemainingSeconds int            `json:"remainingSeconds"`

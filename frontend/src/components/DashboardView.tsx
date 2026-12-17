@@ -14,6 +14,7 @@ import {
   Keyboard,
   ListTodo,
   Minus,
+  Moon,
   Palette,
   PenTool,
   PictureInPicture2,
@@ -50,6 +51,7 @@ import {
   getLauncherStyleClasses,
   LauncherAppearanceConfig,
 } from './LauncherView';
+import { MonthlyActivityCard } from './MonthlyActivityCard';
 import { WeekTimelineView } from './WeekTimelineView';
 
 type TabKey =
@@ -111,6 +113,8 @@ interface DashboardViewProps {
   onRebuildLauncherIndex: () => Promise<void>;
   onRestoreHiddenLauncherItems: () => Promise<void>;
   onPreviewPopup: (blockId: string) => void;
+  onRestToday: () => Promise<void>;
+  onResumeTodayFocus: () => Promise<void>;
   onEnterPill: () => void;
   onHideToTray: () => void;
   onMinimize: () => void;
@@ -151,6 +155,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onRebuildLauncherIndex,
   onRestoreHiddenLauncherItems,
   onPreviewPopup,
+  onRestToday,
+  onResumeTodayFocus,
   onEnterPill,
   onHideToTray,
   onMinimize,
@@ -237,6 +243,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const completedSet = useMemo(
     () => new Set(todayLog.completedBlockIds || []),
     [todayLog.completedBlockIds]
+  );
+
+  const skippedSet = useMemo(
+    () => new Set(todayLog.skippedBlockIds || []),
+    [todayLog.skippedBlockIds]
   );
 
   const enabledBlocks = useMemo(
@@ -568,7 +579,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         status.scheduleActive ? 'bg-emerald-400' : 'bg-amber-400'
                       }`}
                     />
-                    {status.scheduleActive ? '后台守候中' : '等待生效'}
+                    {status.restedToday
+                      ? '今日休息中'
+                      : status.scheduleActive
+                      ? '全天提醒已开启'
+                      : '提醒已关闭'}
                   </span>
                   <span className="tabular text-[11.5px] font-semibold text-zinc-200">
                     {status.currentTime}
@@ -664,7 +679,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {/* Tab 1: Classic List View */}
                 <Tabs.Panel id="list" className="flex flex-col gap-3.5 p-0">
                   {/* Hero Focus Status Card */}
-                  <Card className="rounded-xl border border-white/[0.08] bg-[#16161c] p-0 shadow-none">
+                  <Card className="rounded-xl border border-border bg-surface p-0 shadow-none">
                     <Card.Content className="flex flex-row items-center justify-between gap-6 p-5">
                       <div className="flex min-w-0 flex-col gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -672,10 +687,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <Sparkles size={11} className="mr-1 inline" />
                             每日 5 小时高密度学习闭环
                           </Chip>
-                          {status.autoStartReg && (
-                            <Chip size="sm" variant="soft" color="default" className="text-[11px]">
-                              Windows 开机自启已开启
-                            </Chip>
+                          <Chip size="sm" variant="soft" color="success" className="tabular text-[11px]">
+                            累计学习 {status.totalStudyDays || 0} 天
+                          </Chip>
+                          {status.restedToday ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="h-6 px-2.5 text-[11px]"
+                              onPress={onResumeTodayFocus}
+                            >
+                              <Moon size={11} />
+                              <span>今日休息中 · 点击恢复</span>
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-[11px] text-muted hover:text-foreground"
+                              onPress={onRestToday}
+                            >
+                              <Moon size={11} />
+                              <span>今日休息</span>
+                            </Button>
                           )}
                         </div>
 
@@ -764,6 +798,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {(state.blocks || []).map((block) => {
                       const isActive = status.activeBlock?.id === block.id;
                       const isDone = completedSet.has(block.id);
+                      const isSkipped = skippedSet.has(block.id);
                       const meta = categoryMeta(block.category);
                       const blockTodos = (todayLog.todos || []).filter(
                         (t) => t.blockId === block.id
@@ -795,6 +830,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   className="mt-1 self-start text-[10.5px]"
                                 >
                                   进行中
+                                </Chip>
+                              )}
+                              {isSkipped && !isDone && (
+                                <Chip
+                                  size="sm"
+                                  variant="soft"
+                                  color="warning"
+                                  className="mt-1 self-start text-[10.5px]"
+                                >
+                                  已跳过
                                 </Chip>
                               )}
                             </div>
@@ -935,6 +980,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       );
                     })}
                   </div>
+
+                  {/* GitHub-style Monthly Study Activity Heatmap */}
+                  <MonthlyActivityCard
+                    logs={state.logs || {}}
+                    todayDate={status.todayDate}
+                    totalStagesPerDay={Math.max(1, enabledBlocks.length)}
+                    totalStudyDays={status.totalStudyDays || 0}
+                    currentStreakDays={status.currentStreakDays || 0}
+                  />
                 </Tabs.Panel>
 
                 {/* Tab 2: 24-Hour Horizontal Layered Day Timeline View */}
@@ -1078,9 +1132,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Focus-Specific Settings (Inside Focus Group) */}
             {tab === 'focus-settings' && (
               <>
-                <Card className="rounded-xl border border-white/[0.08] bg-[#16161c] p-0 shadow-none">
+                <Card className="rounded-xl border border-border bg-surface p-0 shadow-none">
                   <Card.Header className="p-5 pb-2">
-                    <Card.Title className="flex items-center gap-2 text-base font-semibold text-white">
+                    <Card.Title className="flex items-center gap-2 text-base font-semibold text-foreground">
                       <SlidersHorizontal size={16} className="text-accent" />
                       <span>专注定时与提醒设置</span>
                     </Card.Title>
@@ -1089,41 +1143,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <Card.Content className="flex flex-col gap-3.5 p-5 pt-2">
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-sm font-medium text-white">自动提醒生效起始日期</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          从设定日期起按每日时段自动弹窗提醒。
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Input
-                          type="date"
-                          className="tabular w-36 text-xs"
-                          value={state.settings.startDate}
-                          onChange={(e) => updateSetting({ startDate: e.target.value })}
-                        />
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onPress={() => updateSetting({ startDate: status.todayDate })}
-                        >
-                          今天生效
-                        </Button>
-                      </div>
-                    </div>
-
-                    <Separator />
-
-                    <div className="flex items-center justify-between gap-4">
-                      <div>
-                        <div className="text-sm font-medium text-white">全局置顶弹窗提醒</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          每个专注时段开始与结束/午休时自动弹出全局置顶窗口，休眠唤醒后自动补检。
+                        <div className="text-sm font-medium text-foreground">全天专注提醒开关</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          开启后全天按每日时段自动提醒，且时段结束后自动勾选计入学习天数；关闭后不再提醒。
                         </div>
                       </div>
                       <Switch
                         isSelected={state.settings.globalPopupEnabled}
                         onChange={(checked) => updateSetting({ globalPopupEnabled: checked })}
-                        aria-label="全局置顶弹窗提醒"
+                        aria-label="全天专注提醒开关"
                       >
                         <Switch.Content>
                           <Switch.Control>
@@ -1135,11 +1163,91 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <Separator />
 
+                    {/* Reminder Presentation Style: Modal vs Desktop Toast */}
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-sm font-medium text-white">弹窗提示音</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          全局弹窗出现时自动播放柔和的和弦提示音。
+                        <div className="text-sm font-medium text-foreground">提醒展现方式</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          可选择醒目的居中大弹窗，或更轻巧不打断视线的桌面 Toast 提醒。
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {(
+                          [
+                            { key: 'modal', label: '大弹窗提醒' },
+                            { key: 'toast', label: 'Toast 轻提示' },
+                          ] as const
+                        ).map((opt) => (
+                          <Button
+                            key={opt.key}
+                            size="sm"
+                            variant={
+                              (state.settings.reminderStyle || 'modal') === opt.key
+                                ? 'primary'
+                                : 'secondary'
+                            }
+                            onPress={() => updateSetting({ reminderStyle: opt.key })}
+                          >
+                            {opt.label}
+                          </Button>
+                        ))}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => onPreviewPopup('')}
+                        >
+                          <BellRing size={13} />
+                          <span>预览</span>
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Toast Position Selector */}
+                    {(state.settings.reminderStyle || 'modal') === 'toast' && (
+                      <>
+                        <Separator />
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <div className="text-sm font-medium text-foreground">Toast 提醒位置</div>
+                            <div className="mt-0.5 text-xs text-muted">
+                              设置桌面 Toast 提醒弹出时停靠在屏幕上方居中或四角位置。
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(
+                              [
+                                { key: 'top-center', label: '上方居中' },
+                                { key: 'top-left', label: '左上角' },
+                                { key: 'top-right', label: '右上角' },
+                                { key: 'bottom-left', label: '左下角' },
+                                { key: 'bottom-right', label: '右下角' },
+                              ] as const
+                            ).map((pos) => (
+                              <Button
+                                key={pos.key}
+                                size="sm"
+                                variant={
+                                  (state.settings.toastPosition || 'top-center') === pos.key
+                                    ? 'primary'
+                                    : 'secondary'
+                                }
+                                onPress={() => updateSetting({ toastPosition: pos.key })}
+                              >
+                                {pos.label}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    <Separator />
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-medium text-foreground">提醒提示音</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          提醒出现时自动播放柔和的和弦提示音。
                         </div>
                       </div>
                       <div className="flex items-center gap-2.5">
@@ -1165,9 +1273,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-sm font-medium text-white">稍后提醒间隔</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          点击弹窗「稍后提醒」后再次弹出的分钟数。
+                        <div className="text-sm font-medium text-foreground">稍后提醒间隔</div>
+                        <div className="mt-0.5 text-xs text-muted">
+                          点击「稍后提醒」后再次弹出的分钟数。
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -1182,28 +1290,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </Button>
                         ))}
                       </div>
-                    </div>
-
-                    <Separator />
-
-                    <div className="flex items-center justify-between gap-4">
-                      <div>
-                        <div className="text-sm font-medium text-white">仅工作日提醒</div>
-                        <div className="mt-0.5 text-xs text-zinc-400">
-                          关闭则每天均按计划弹窗；开启则自动跳过周六、周日。
-                        </div>
-                      </div>
-                      <Switch
-                        isSelected={state.settings.workdaysOnly}
-                        onChange={(checked) => updateSetting({ workdaysOnly: checked })}
-                        aria-label="仅工作日提醒"
-                      >
-                        <Switch.Content>
-                          <Switch.Control>
-                            <Switch.Thumb />
-                          </Switch.Control>
-                        </Switch.Content>
-                      </Switch>
                     </div>
                   </Card.Content>
                 </Card>

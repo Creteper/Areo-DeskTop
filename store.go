@@ -88,8 +88,10 @@ func DefaultSettings() AppSettings {
 	return AppSettings{
 		StartDate:             "2026-12-14", // 下周一
 		AutoStart:             true,
-		GlobalPopupEnabled:    true,
-		SoundEnabled:          true,
+		GlobalPopupEnabled:           true,
+		ReminderStyle:                "modal",
+		ToastPosition:                "top-center",
+		SoundEnabled:                 true,
 		SnoozeMinutes:         5,
 		WorkdaysOnly:          false,
 		MinimizeToTrayOnClose: true,
@@ -176,6 +178,12 @@ func (s *Store) load() error {
 	if loaded.Settings.CloseBehavior == "" {
 		loaded.Settings.CloseBehavior = "ask"
 	}
+	if loaded.Settings.ReminderStyle == "" {
+		loaded.Settings.ReminderStyle = "modal"
+	}
+	if loaded.Settings.ToastPosition == "" {
+		loaded.Settings.ToastPosition = "top-center"
+	}
 	if loaded.Settings.LauncherHotkey == "" {
 		loaded.Settings.LauncherHotkey = "Ctrl+Space"
 		loaded.Settings.LauncherEnabled = true
@@ -242,6 +250,8 @@ func (s *Store) ensureLogLocked(date string) *DailyLog {
 		log = &DailyLog{
 			Date:              date,
 			CompletedBlockIDs: []string{},
+			SkippedBlockIDs:   []string{},
+			UncheckedBlockIDs: []string{},
 			TriggeredKeys:     []string{},
 			Todos:             []TodoItem{},
 			Reviews:           []ReviewItem{},
@@ -250,6 +260,12 @@ func (s *Store) ensureLogLocked(date string) *DailyLog {
 	}
 	if log.CompletedBlockIDs == nil {
 		log.CompletedBlockIDs = []string{}
+	}
+	if log.SkippedBlockIDs == nil {
+		log.SkippedBlockIDs = []string{}
+	}
+	if log.UncheckedBlockIDs == nil {
+		log.UncheckedBlockIDs = []string{}
 	}
 	if log.TriggeredKeys == nil {
 		log.TriggeredKeys = []string{}
