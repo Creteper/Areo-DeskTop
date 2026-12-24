@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"math"
 	"net/http"
@@ -37,13 +38,15 @@ type App struct {
 	launcherControlSrv  *http.Server
 
 	mu               sync.Mutex
-	windowMode       string // "dashboard" | "popup" | "pill" | "launcher"
+	windowMode       string // "dashboard" | "popup" | "pill" | "launcher" | "ocr"
 	launcherOpenedAt time.Time
 	pillDock         string // "top-center" | "top-left" | "top-right" | "left" | "right"
 	pillCollapsed    bool
 	pillAnchorY      int // remembered physical Y for left/right edge docks
 	pillLastHover    time.Time
 	activePopup      *PopupPayload
+	activeOCR        *OCRResult
+	activeOCRPNG     []byte
 	triggeredToday   map[string]bool
 	snoozeTimer      *time.Timer
 	testTimer        *time.Timer
@@ -1605,9 +1608,99 @@ func (a *App) ToggleLauncher() {
 	}
 }
 
-// TriggerScreenshot launches the native WeChat-style screen capture overlay.
+// TriggerScreenshot launches the native WeChat-style screen capture overlay with OCR support.
 func (a *App) TriggerScreenshot() {
-	go StartScreenScreenshot()
+	go StartScreenScreenshotWithOCR(func(pngBytes []byte, w, h int) {
+		a.handleScreenshotOCR(pngBytes, w, h)
+	})
+}
+
+func (a *App) handleScreenshotOCR(pngBytes []byte, imgW, imgH int) {
+	if len(pngBytes) == 0 {
+		return
+	}
+	preview := &OCRResult{
+		ImageDataURI: "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes),
+		ImageWidth:   imgW,
+		ImageHeight:  imgH,
+		Lines:        []OCRLine{},
+		Loading:      true,
+	}
+
+	a.mu.Lock()
+	a.activeOCR = preview
+	a.activeOCRPNG = pngBytes
+	a.windowMode = "ocr"
+	a.mu.Unlock()
+
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", *preview)
+		wailsRuntime.EventsEmit(a.ctx, "areo:mode", "ocr")
+		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, false)
+		wailsRuntime.WindowSetMinSize(a.ctx, 760, 480)
+		wailsRuntime.WindowShow(a.ctx)
+		wailsRuntime.WindowUnminimise(a.ctx)
+		tx, ty, tw, th := a.centeredWindowRect(1020, 640)
+		go func() {
+			time.Sleep(35 * time.Millisecond)
+			AnimateWindowRect(appWindowTitle, tx, ty, tw, th, false, 0)
+			BringWindowToFront(appWindowTitle, false)
+		}()
+	}
+
+	// Run offline native Windows OCR asynchronously and push full bounding-box result to UI
+	go func() {
+		res := RunWindowsOCR(pngBytes, imgW, imgH)
+		res.Loading = false
+		a.mu.Lock()
+		a.activeOCR = &res
+		a.mu.Unlock()
+		if a.ctx != nil {
+			wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", res)
+		}
+	}()
+}
+
+func (a *App) GetActiveOCR() *OCRResult {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.activeOCR == nil {
+		return nil
+	}
+	cp := *a.activeOCR
+	return &cp
+}
+
+func (a *App) CloseOCRView() {
+	a.mu.Lock()
+	a.activeOCR = nil
+	a.activeOCRPNG = nil
+	a.mu.Unlock()
+	a.SetWindowMode("dashboard")
+}
+
+func (a *App) CopyTextToClipboard(text string) bool {
+	if setWindowsClipboardText(text) {
+		return true
+	}
+	if a.ctx != nil {
+		return wailsRuntime.ClipboardSetText(a.ctx, text) == nil
+	}
+	return false
+}
+
+func (a *App) CopyOCRImage() bool {
+	a.mu.Lock()
+	pngBytes := a.activeOCRPNG
+	a.mu.Unlock()
+	return copyPNGBytesToClipboard(pngBytes)
+}
+
+func (a *App) SaveOCRImage() bool {
+	a.mu.Lock()
+	pngBytes := a.activeOCRPNG
+	a.mu.Unlock()
+	return savePNGBytesWithDialog(pngBytes)
 }
 
 func (a *App) OpenLauncher() {
@@ -1666,12 +1759,16 @@ func (a *App) ExecuteLauncherItem(item LauncherItem) error {
 		}
 	}
 
-	// Built-in WeChat-style Screenshot Tool (auto window detect + drag magnifier)
+	// Built-in WeChat-style Screenshot Tool (auto window detect + drag magnifier + OCR)
 	if item.Action == "tool:screenshot" {
 		go func() {
 			// Wait briefly so the hidden Launcher window is 100% gone before capturing the screen
 			time.Sleep(45 * time.Millisecond)
-			StartScreenScreenshot()
+			if a.isLauncherProcess {
+				a.postToParent("/trigger-screenshot", map[string]string{})
+			} else {
+				a.TriggerScreenshot()
+			}
 		}()
 		return nil
 	}

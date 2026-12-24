@@ -127,3 +127,31 @@ type RuntimeStatus struct {
 	ExecutablePath           string         `json:"executablePath"`
 	DataFilePath             string         `json:"dataFilePath"`
 }
+
+type OCRWord struct {
+	Text   string  `json:"text"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+type OCRLine struct {
+	Text   string    `json:"text"`
+	X      float64   `json:"x"`
+	Y      float64   `json:"y"`
+	Width  float64   `json:"width"`
+	Height float64   `json:"height"`
+	Words  []OCRWord `json:"words"`
+}
+
+type OCRResult struct {
+	ImageDataURI string    `json:"imageDataUri"`
+	ImageWidth   int       `json:"imageWidth"`
+	ImageHeight  int       `json:"imageHeight"`
+	Language     string    `json:"language"`
+	FullText     string    `json:"fullText"`
+	Lines        []OCRLine `json:"lines"`
+	Loading      bool      `json:"loading"`
+	Error        string    `json:"error,omitempty"`
+}

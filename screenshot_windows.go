@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/png"
@@ -294,6 +295,43 @@ func copySnapshotRectToClipboard(snap *screenSnapshot, sel WinRect) bool {
 	return res != 0
 }
 
+// encodeSnapshotRectToPNG crops sel from snap and encodes it as lossless PNG bytes.
+func encodeSnapshotRectToPNG(snap *screenSnapshot, sel WinRect) ([]byte, int, int) {
+	if snap == nil || sel.Width() <= 0 || sel.Height() <= 0 {
+		return nil, 0, 0
+	}
+	w := sel.Width()
+	h := sel.Height()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		srcY := (int(sel.Top) - snap.originY) + y
+		if srcY < 0 {
+			srcY = 0
+		} else if srcY >= snap.height {
+			srcY = snap.height - 1
+		}
+		for x := 0; x < w; x++ {
+			srcX := (int(sel.Left) - snap.originX) + x
+			if srcX < 0 {
+				srcX = 0
+			} else if srcX >= snap.width {
+				srcX = snap.width - 1
+			}
+			sOff := (srcY*snap.width + srcX) * 4
+			dOff := img.PixOffset(x, y)
+			img.Pix[dOff] = snap.bgra[sOff+2]   // R
+			img.Pix[dOff+1] = snap.bgra[sOff+1] // G
+			img.Pix[dOff+2] = snap.bgra[sOff]   // B
+			img.Pix[dOff+3] = 255               // A
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, 0, 0
+	}
+	return buf.Bytes(), w, h
+}
+
 // saveSnapshotRectToPNG opens a native Windows Save File dialog and writes a lossless PNG.
 func saveSnapshotRectToPNG(ownerHwnd uintptr, snap *screenSnapshot, sel WinRect) bool {
 	if snap == nil || sel.Width() <= 0 || sel.Height() <= 0 {
@@ -439,6 +477,7 @@ type screenshotSession struct {
 	hoveredBtnID   string
 	closing        bool
 	savingDialog   bool
+	onOCR          func(pngBytes []byte, w, h int)
 }
 
 var (
@@ -611,8 +650,8 @@ func (s *screenshotSession) computeToolbarLayout() {
 		return
 	}
 
-	// Compact WeChat-style icon toolbar: [Reselect ↻] [Save ↓] | [Cancel ✕] [✓ 完成]
-	const barW = 200
+	// Compact WeChat-style icon toolbar: [Reselect ↻] [OCR 文] [Save ↓] | [Cancel ✕] [✓ 完成]
+	const barW = 236
 	const barH = 38
 	const gap = 8
 
@@ -644,9 +683,10 @@ func (s *screenshotSession) computeToolbarLayout() {
 
 	s.toolbarBtns = []ssToolbarBtn{
 		{id: "reselect", rect: WinRect{Left: int32(bx + 6), Top: int32(by + 4), Right: int32(bx + 38), Bottom: int32(by + 34)}},
-		{id: "save", rect: WinRect{Left: int32(bx + 42), Top: int32(by + 4), Right: int32(bx + 74), Bottom: int32(by + 34)}},
-		{id: "cancel", rect: WinRect{Left: int32(bx + 87), Top: int32(by + 4), Right: int32(bx + 119), Bottom: int32(by + 34)}},
-		{id: "done", rect: WinRect{Left: int32(bx + 123), Top: int32(by + 4), Right: int32(bx + 194), Bottom: int32(by + 34)}},
+		{id: "ocr", rect: WinRect{Left: int32(bx + 42), Top: int32(by + 4), Right: int32(bx + 74), Bottom: int32(by + 34)}},
+		{id: "save", rect: WinRect{Left: int32(bx + 78), Top: int32(by + 4), Right: int32(bx + 110), Bottom: int32(by + 34)}},
+		{id: "cancel", rect: WinRect{Left: int32(bx + 123), Top: int32(by + 4), Right: int32(bx + 155), Bottom: int32(by + 34)}},
+		{id: "done", rect: WinRect{Left: int32(bx + 159), Top: int32(by + 4), Right: int32(bx + 230), Bottom: int32(by + 34)}},
 	}
 }
 
@@ -934,8 +974,8 @@ func (s *screenshotSession) renderFrame() {
 		th := s.toolbarRect.Height()
 		drawRoundedCard(buf, w, h, tx, ty, tw, th, 8, 28, 28, 33, 0.96, 72, 72, 84)
 
-		// Subtle hairline divider between utility icons (reselect/save) and finish actions (cancel/done)
-		divX := tx + 80
+		// Subtle hairline divider between utility icons (reselect/ocr/save) and finish actions (cancel/done)
+		divX := tx + 116
 		for dy := ty + 9; dy < ty+th-9; dy++ {
 			blendPixelBGRA(buf, w, h, divX, dy, 74, 74, 86, 0.9)
 		}
@@ -968,6 +1008,27 @@ func (s *screenshotSession) renderFrame() {
 				drawAACircleArc(buf, w, h, cx, cy, 5.8, 0.9, 30, 325, icR, icG, icB, 1)
 				drawAALine(buf, w, h, cx+3.2, cy-5.5, cx+6.2, cy-2.2, 0.9, icR, icG, icB, 1)
 				drawAALine(buf, w, h, cx+6.2, cy-2.2, cx+2.4, cy-1.8, 0.9, icR, icG, icB, 1)
+
+			case "ocr":
+				if hovered {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 52, 52, 62, 0.95, 72, 72, 84)
+				}
+				// WeChat-style OCR scan-text icon (4 corner viewfinder brackets + text lines)
+				icR, icG, icB := byte(222), byte(224), byte(232)
+				if hovered {
+					icR, icG, icB = 7, 193, 96
+				}
+				drawAALine(buf, w, h, cx-6.5, cy-6.5, cx-3.2, cy-6.5, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-6.5, cy-6.5, cx-6.5, cy-3.2, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+3.2, cy-6.5, cx+6.5, cy-6.5, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+6.5, cy-6.5, cx+6.5, cy-3.2, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-6.5, cy+6.5, cx-3.2, cy+6.5, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-6.5, cy+3.2, cx-6.5, cy+6.5, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+3.2, cy+6.5, cx+6.5, cy+6.5, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+6.5, cy+3.2, cx+6.5, cy+6.5, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-3.5, cy-2.2, cx+3.5, cy-2.2, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-3.5, cy+0.4, cx+3.5, cy+0.4, 0.85, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-3.5, cy+3.0, cx+1.5, cy+3.0, 0.85, icR, icG, icB, 1)
 
 			case "save":
 				if hovered {
@@ -1023,6 +1084,8 @@ func (s *screenshotSession) renderFrame() {
 			switch hoveredBtn.id {
 			case "reselect":
 				tip = "重新框选"
+			case "ocr":
+				tip = "提取文字 (O)"
 			case "save":
 				tip = "保存 (Ctrl+S)"
 			case "cancel":
@@ -1077,6 +1140,20 @@ func (s *screenshotSession) finishCopy() {
 	copySnapshotRectToClipboard(s.snap, s.selRect)
 	_, _, _ = procReleaseCapture.Call()
 	_, _, _ = procDestroyWindow.Call(s.hwnd)
+}
+
+func (s *screenshotSession) finishOCR() {
+	if s.closing {
+		return
+	}
+	pngBytes, imgW, imgH := encodeSnapshotRectToPNG(s.snap, s.selRect)
+	cb := s.onOCR
+	s.closing = true
+	_, _, _ = procReleaseCapture.Call()
+	_, _, _ = procDestroyWindow.Call(s.hwnd)
+	if cb != nil && len(pngBytes) > 0 {
+		go cb(pngBytes, imgW, imgH)
+	}
 }
 
 func (s *screenshotSession) finishSave() {
@@ -1244,6 +1321,8 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 						s.hoverRect = s.findAutoWindowRect(cx, cy)
 						s.setCursorForPoint(cx, cy)
 						s.renderFrame()
+					case "ocr":
+						s.finishOCR()
 					case "done":
 						s.finishCopy()
 					case "save":
@@ -1356,6 +1435,10 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 			if ctrlDown() && s.phase == ssPhaseSelected {
 				s.finishCopy()
 			}
+		case 'O':
+			if s.phase == ssPhaseSelected {
+				s.finishOCR()
+			}
 		case 'S':
 			if ctrlDown() && s.phase == ssPhaseSelected {
 				s.finishSave()
@@ -1403,10 +1486,13 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 	return ret
 }
 
-// StartScreenScreenshot launches the native WeChat-style screenshot overlay:
-// auto-highlights windows on hover, supports drag crop with live pixel magnifier,
-// 8-point resize/move, double-click/Enter copy to clipboard (CF_DIB), and PNG save.
+// StartScreenScreenshot launches the native WeChat-style screenshot overlay.
 func StartScreenScreenshot() {
+	StartScreenScreenshotWithOCR(nil)
+}
+
+// StartScreenScreenshotWithOCR launches the native WeChat-style screenshot overlay with an OCR callback.
+func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
 	if !screenshotRunning.CompareAndSwap(false, true) {
 		return
 	}
@@ -1541,6 +1627,7 @@ func StartScreenScreenshot() {
 			phase:     ssPhaseHover,
 			cursorX:   cx,
 			cursorY:   cy,
+			onOCR:     onOCR,
 		}
 		session.hoverRect = session.findAutoWindowRect(cx, cy)
 		activeScreenshot = session

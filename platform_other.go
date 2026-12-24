@@ -172,6 +172,16 @@ func StartScreenColorPicker() {}
 
 func StartScreenScreenshot() {}
 
+func StartScreenScreenshotWithOCR(_ func([]byte, int, int)) {}
+
+func RunWindowsOCR(_ []byte, imgW, imgH int) OCRResult {
+	return OCRResult{ImageWidth: imgW, ImageHeight: imgH, Error: "当前平台暂不支持本地 OCR"}
+}
+
+func copyPNGBytesToClipboard(_ []byte) bool { return false }
+
+func savePNGBytesWithDialog(_ []byte) bool { return false }
+
 func setWindowsClipboardText(_ string) bool { return false }
 
 type TrayCallbacks struct {

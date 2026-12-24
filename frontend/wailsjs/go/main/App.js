@@ -18,6 +18,18 @@ export function CloseLauncher() {
   return window['go']['main']['App']['CloseLauncher']();
 }
 
+export function CloseOCRView() {
+  return window['go']['main']['App']['CloseOCRView']();
+}
+
+export function CopyOCRImage() {
+  return window['go']['main']['App']['CopyOCRImage']();
+}
+
+export function CopyTextToClipboard(arg1) {
+  return window['go']['main']['App']['CopyTextToClipboard'](arg1);
+}
+
 export function DeleteReviewItem(arg1, arg2) {
   return window['go']['main']['App']['DeleteReviewItem'](arg1, arg2);
 }
@@ -40,6 +52,10 @@ export function ExecuteLauncherAction(arg1, arg2, arg3) {
 
 export function ExecuteLauncherItem(arg1) {
   return window['go']['main']['App']['ExecuteLauncherItem'](arg1);
+}
+
+export function GetActiveOCR() {
+  return window['go']['main']['App']['GetActiveOCR']();
 }
 
 export function GetActivePopup() {
@@ -92,6 +108,10 @@ export function ResumeTodayFocus() {
 
 export function SaveBlocks(arg1) {
   return window['go']['main']['App']['SaveBlocks'](arg1);
+}
+
+export function SaveOCRImage() {
+  return window['go']['main']['App']['SaveOCRImage']();
 }
 
 export function SaveSettings(arg1) {

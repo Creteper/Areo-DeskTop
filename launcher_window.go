@@ -166,6 +166,11 @@ func (b *LauncherBridge) Start(hotkeySpec string) error {
 		w.WriteHeader(http.StatusOK)
 	})
 
+	mux.HandleFunc("/trigger-screenshot", func(w http.ResponseWriter, r *http.Request) {
+		go b.app.TriggerScreenshot()
+		w.WriteHeader(http.StatusOK)
+	})
+
 	mux.HandleFunc("/record-launch", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			ID string `json:"id"`

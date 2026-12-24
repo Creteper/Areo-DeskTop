@@ -10,6 +10,12 @@ export function AddTodo(arg1:string,arg2:string,arg3:string):Promise<main.AppSta
 
 export function CloseLauncher():Promise<void>;
 
+export function CloseOCRView():Promise<void>;
+
+export function CopyOCRImage():Promise<boolean>;
+
+export function CopyTextToClipboard(arg1:string):Promise<boolean>;
+
 export function DeleteReviewItem(arg1:string,arg2:string):Promise<main.AppState>;
 
 export function DeleteTimelineItem(arg1:string):Promise<main.AppState>;
@@ -21,6 +27,8 @@ export function DismissPopup(arg1:boolean):Promise<void>;
 export function ExecuteLauncherAction(arg1:string,arg2:main.LauncherItem,arg3:string):Promise<void>;
 
 export function ExecuteLauncherItem(arg1:main.LauncherItem):Promise<void>;
+
+export function GetActiveOCR():Promise<main.OCRResult>;
 
 export function GetActivePopup():Promise<main.PopupPayload>;
 
@@ -47,6 +55,8 @@ export function RestoreHiddenLauncherItems():Promise<main.AppState>;
 export function ResumeTodayFocus():Promise<main.AppState>;
 
 export function SaveBlocks(arg1:Array<main.ScheduleBlock>):Promise<main.AppState>;
+
+export function SaveOCRImage():Promise<boolean>;
 
 export function SaveSettings(arg1:main.AppSettings):Promise<main.AppState>;
 
