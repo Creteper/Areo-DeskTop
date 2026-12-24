@@ -84,6 +84,79 @@ func DefaultBlocks() []ScheduleBlock {
 	}
 }
 
+func DefaultAIProviders() []AIProvider {
+	return []AIProvider{
+		{
+			ID:          "openai",
+			Name:        "OpenAI",
+			Protocol:    "openai",
+			BaseURL:     "https://api.openai.com/v1",
+			RequiresKey: true,
+		},
+		{
+			ID:          "anthropic",
+			Name:        "Anthropic",
+			Protocol:    "anthropic",
+			BaseURL:     "https://api.anthropic.com",
+			RequiresKey: true,
+		},
+		{
+			ID:          "gemini",
+			Name:        "Gemini",
+			Protocol:    "gemini",
+			BaseURL:     "https://generativelanguage.googleapis.com/v1beta",
+			RequiresKey: true,
+		},
+		{
+			ID:          "deepseek",
+			Name:        "DeepSeek",
+			Protocol:    "openai",
+			BaseURL:     "https://api.deepseek.com/v1",
+			RequiresKey: true,
+		},
+		{
+			ID:          "ollama",
+			Name:        "Ollama",
+			Protocol:    "ollama",
+			BaseURL:     "http://localhost:11434",
+			RequiresKey: false,
+		},
+	}
+}
+
+func mergeDefaultAIProviders(existing []AIProvider) []AIProvider {
+	defaults := DefaultAIProviders()
+	byID := make(map[string]AIProvider, len(existing))
+	var customs []AIProvider
+	for _, p := range existing {
+		if p.IsCustom {
+			if p.Protocol != "anthropic" {
+				p.Protocol = "openai"
+			}
+			customs = append(customs, p)
+		} else {
+			byID[p.ID] = p
+		}
+	}
+	out := make([]AIProvider, 0, len(defaults)+len(customs))
+	for _, d := range defaults {
+		if cur, ok := byID[d.ID]; ok {
+			cur.Name = d.Name
+			cur.Protocol = d.Protocol
+			cur.RequiresKey = d.RequiresKey
+			cur.IsCustom = false
+			if cur.BaseURL == "" {
+				cur.BaseURL = d.BaseURL
+			}
+			out = append(out, cur)
+		} else {
+			out = append(out, d)
+		}
+	}
+	out = append(out, customs...)
+	return out
+}
+
 func DefaultSettings() AppSettings {
 	return AppSettings{
 		StartDate:             "2026-12-14", // 下周一
@@ -100,6 +173,8 @@ func DefaultSettings() AppSettings {
 		LauncherHotkey:               "Ctrl+Space",
 		ScreenshotEnabled:            true,
 		ScreenshotHotkey:             "Ctrl+Shift+A",
+		AIProviders:                  DefaultAIProviders(),
+		TranslateTargetLang:          "简体中文",
 		LauncherTheme:          "heroui-default",
 		LauncherSelectionStyle: "accent-fill",
 		LauncherRadius:         "full",
@@ -193,6 +268,10 @@ func (s *Store) load() error {
 	if loaded.Settings.ScreenshotHotkey == "" {
 		loaded.Settings.ScreenshotHotkey = "Ctrl+Shift+A"
 		loaded.Settings.ScreenshotEnabled = true
+	}
+	loaded.Settings.AIProviders = mergeDefaultAIProviders(loaded.Settings.AIProviders)
+	if loaded.Settings.TranslateTargetLang == "" {
+		loaded.Settings.TranslateTargetLang = "简体中文"
 	}
 	if loaded.Settings.LauncherTheme == "" {
 		loaded.Settings.LauncherTheme = "heroui-default"

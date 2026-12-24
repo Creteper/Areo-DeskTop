@@ -22,6 +22,10 @@ export function CloseOCRView() {
   return window['go']['main']['App']['CloseOCRView']();
 }
 
+export function CopyDataURIImage(arg1) {
+  return window['go']['main']['App']['CopyDataURIImage'](arg1);
+}
+
 export function CopyOCRImage() {
   return window['go']['main']['App']['CopyOCRImage']();
 }
@@ -52,6 +56,10 @@ export function ExecuteLauncherAction(arg1, arg2, arg3) {
 
 export function ExecuteLauncherItem(arg1) {
   return window['go']['main']['App']['ExecuteLauncherItem'](arg1);
+}
+
+export function FetchAllAIModels() {
+  return window['go']['main']['App']['FetchAllAIModels']();
 }
 
 export function GetActiveOCR() {
@@ -110,6 +118,10 @@ export function SaveBlocks(arg1) {
   return window['go']['main']['App']['SaveBlocks'](arg1);
 }
 
+export function SaveDataURIImage(arg1) {
+  return window['go']['main']['App']['SaveDataURIImage'](arg1);
+}
+
 export function SaveOCRImage() {
   return window['go']['main']['App']['SaveOCRImage']();
 }
@@ -164,6 +176,10 @@ export function ToggleTimelineItem(arg1) {
 
 export function ToggleTodo(arg1, arg2) {
   return window['go']['main']['App']['ToggleTodo'](arg1, arg2);
+}
+
+export function TranslateCurrentOCR(arg1) {
+  return window['go']['main']['App']['TranslateCurrentOCR'](arg1);
 }
 
 export function TriggerPreviewPopup(arg1) {

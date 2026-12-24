@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Chip, Tabs } from '@heroui/react';
+import { Button, Chip, ListBox, Select, Tabs } from '@heroui/react';
 import {
   Check,
   Copy,
   Download,
   Image as ImageIcon,
+  Languages,
   Loader2,
   Minus,
   RotateCcw,
@@ -18,8 +19,9 @@ import { main } from '../../wailsjs/go/models';
 interface OcrResultViewProps {
   result: main.OCRResult;
   onCopyText: (text: string) => Promise<void>;
-  onCopyImage: () => Promise<void>;
-  onSaveImage: () => Promise<void>;
+  onCopyImage: (renderedDataUri?: string) => Promise<void>;
+  onSaveImage: (renderedDataUri?: string) => Promise<void>;
+  onTranslate: (targetLang: string) => Promise<void>;
   onMinimize: () => void;
   onClose: () => void;
 }
@@ -31,6 +33,13 @@ interface VisualRow {
   gapBeforePx: number;
   items: { line: main.OCRLine; idx: number }[];
 }
+
+interface PatchStyle {
+  bg: string;
+  fg: string;
+}
+
+const TARGET_LANGUAGES = ['简体中文', 'English', '日本語', '한국어', 'Français', 'Deutsch'] as const;
 
 function groupLinesIntoVisualRows(lines: main.OCRLine[]): VisualRow[] {
   if (!lines || lines.length === 0) return [];
@@ -90,22 +99,133 @@ function groupLinesIntoVisualRows(lines: main.OCRLine[]): VisualRow[] {
   });
 }
 
+// Sample the background color around each OCR line's edges so the translated patch blends seamlessly in-place.
+function sampleLinePatchStyles(
+  img: HTMLImageElement,
+  lines: main.OCRLine[],
+  imgW: number,
+  imgH: number
+): PatchStyle[] {
+  const canvas = document.createElement('canvas');
+  canvas.width = imgW;
+  canvas.height = imgH;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    return lines.map(() => ({ bg: 'rgb(24,24,28)', fg: '#ffffff' }));
+  }
+  ctx.drawImage(img, 0, 0, imgW, imgH);
+  const data = ctx.getImageData(0, 0, imgW, imgH).data;
+
+  const getRGB = (x: number, y: number): [number, number, number] => {
+    const cx = Math.max(0, Math.min(imgW - 1, Math.round(x)));
+    const cy = Math.max(0, Math.min(imgH - 1, Math.round(y)));
+    const off = (cy * imgW + cx) * 4;
+    return [data[off], data[off + 1], data[off + 2]];
+  };
+
+  return lines.map((ln) => {
+    const samples: [number, number, number][] = [];
+    const x0 = Math.max(0, ln.x - 2);
+    const y0 = Math.max(0, ln.y - 2);
+    const x1 = Math.min(imgW - 1, ln.x + ln.width + 2);
+    const y1 = Math.min(imgH - 1, ln.y + ln.height + 2);
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6;
+      const sx = x0 + (x1 - x0) * t;
+      samples.push(getRGB(sx, y0));
+      samples.push(getRGB(sx, y1));
+    }
+    samples.push(getRGB(x0, (y0 + y1) / 2));
+    samples.push(getRGB(x1, (y0 + y1) / 2));
+
+    // Median-like average by sorting by luminance and taking middle band (avoids text stroke pixels)
+    samples.sort((a, b) => (a[0] * 299 + a[1] * 587 + a[2] * 114) - (b[0] * 299 + b[1] * 587 + b[2] * 114));
+    const mid = samples[Math.floor(samples.length / 2)] || [24, 24, 28];
+    const [r, g, b] = mid;
+    const luma = (r * 299 + g * 587 + b * 114) / 1000;
+    return {
+      bg: `rgb(${r}, ${g}, ${b})`,
+      fg: luma > 140 ? '#111115' : '#f8fafc',
+    };
+  });
+}
+
+// Render original screenshot + in-place translated patches onto a crisp 1:1 PNG data URI for Copy/Save.
+async function renderTranslatedImageDataURI(
+  imageDataUri: string,
+  imgW: number,
+  imgH: number,
+  lines: main.OCRLine[],
+  patchStyles: PatchStyle[]
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = imgW;
+      canvas.height = imgH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(undefined);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, imgW, imgH);
+
+      lines.forEach((ln, idx) => {
+        const txt = (ln.translatedText || '').trim();
+        if (!txt) return;
+        const st = patchStyles[idx] || { bg: 'rgb(24,24,28)', fg: '#ffffff' };
+        const padX = 3;
+        const padY = 2;
+        const rx = Math.max(0, ln.x - padX);
+        const ry = Math.max(0, ln.y - padY);
+        const rw = Math.min(imgW - rx, ln.width + padX * 2);
+        const rh = Math.min(imgH - ry, ln.height + padY * 2);
+
+        // Seamless background patch
+        ctx.fillStyle = st.bg;
+        ctx.fillRect(rx, ry, rw, rh);
+
+        // Auto-fit font size so translated text fits cleanly inside original bounding box
+        let fontSize = Math.max(10, Math.round(ln.height * 0.84));
+        ctx.font = `600 ${fontSize}px "Microsoft YaHei UI", "Segoe UI", sans-serif`;
+        let measured = ctx.measureText(txt).width;
+        const availW = Math.max(16, rw - 2);
+        if (measured > availW) {
+          fontSize = Math.max(9, Math.floor(fontSize * (availW / measured)));
+          ctx.font = `600 ${fontSize}px "Microsoft YaHei UI", "Segoe UI", sans-serif`;
+        }
+        ctx.fillStyle = st.fg;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, rx + 1, ry + rh / 2 + 0.5, availW);
+      });
+
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve(undefined);
+    img.src = imageDataUri;
+  });
+}
+
 export const OcrResultView: React.FC<OcrResultViewProps> = ({
   result,
   onCopyText,
   onCopyImage,
   onSaveImage,
+  onTranslate,
   onMinimize,
   onClose,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [rightTab, setRightTab] = useState<'layout' | 'plain'>('layout');
+  const [showTranslatedOverlay, setShowTranslatedOverlay] = useState(result.mode === 'translate');
+  const [targetLang, setTargetLang] = useState(result.targetLang || '简体中文');
+  const [patchStyles, setPatchStyles] = useState<PatchStyle[]>([]);
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
   const [nativeSelectedText, setNativeSelectedText] = useState('');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [copiedFlag, setCopiedFlag] = useState<'all' | 'sel' | 'img' | null>(null);
 
-  // Rubber-band drag selection on the left image (just like WeChat!)
   const imgBoxRef = useRef<HTMLDivElement>(null);
   const [dragBox, setDragBox] = useState<{
     startX: number;
@@ -117,14 +237,43 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
   const lines = result.lines || [];
   const imgW = Math.max(1, result.imageWidth || 1);
   const imgH = Math.max(1, result.imageHeight || 1);
+  const hasTranslation = useMemo(
+    () => lines.some((l) => Boolean(l.translatedText?.trim())),
+    [lines]
+  );
 
   const visualRows = useMemo(() => groupLinesIntoVisualRows(lines), [lines]);
 
-  // Reset selection whenever a new screenshot arrives
+  // Sync overlay toggle when translation completes
+  useEffect(() => {
+    if (result.mode === 'translate') {
+      setShowTranslatedOverlay(true);
+    }
+    if (result.targetLang) {
+      setTargetLang(result.targetLang);
+    }
+  }, [result.mode, result.targetLang]);
+
   useEffect(() => {
     setSelectedIndices(new Set());
     setZoom(1);
   }, [result.imageDataUri]);
+
+  // Sample per-line background colors from the screenshot whenever image/lines update
+  useEffect(() => {
+    if (!result.imageDataUri || lines.length === 0) {
+      setPatchStyles([]);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      setPatchStyles(sampleLinePatchStyles(img, lines, imgW, imgH));
+    };
+    img.src = result.imageDataUri;
+  }, [result.imageDataUri, lines, imgW, imgH]);
+
+  const getLineDisplayText = (ln: main.OCRLine) =>
+    showTranslatedOverlay && ln.translatedText?.trim() ? ln.translatedText : ln.text;
 
   const selectedText = useMemo(() => {
     if (selectedIndices.size === 0) return '';
@@ -132,13 +281,13 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
     for (const row of visualRows) {
       const picked = row.items
         .filter((it) => selectedIndices.has(it.idx))
-        .map((it) => it.line.text);
+        .map((it) => getLineDisplayText(it.line));
       if (picked.length > 0) {
         rowTexts.push(picked.join('    '));
       }
     }
     return rowTexts.join('\n');
-  }, [selectedIndices, visualRows]);
+  }, [selectedIndices, visualRows, showTranslatedOverlay]);
 
   const flashCopied = (kind: 'all' | 'sel' | 'img') => {
     setCopiedFlag(kind);
@@ -147,7 +296,6 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
     }, 1500);
   };
 
-  // Track native mouse drag selection in the right pane
   useEffect(() => {
     const onSelectionChange = () => {
       const sel = (window.getSelection()?.toString() || '').trim();
@@ -157,7 +305,6 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
     return () => document.removeEventListener('selectionchange', onSelectionChange);
   }, []);
 
-  // Support Ctrl+C for image-selected lines and Esc to clear selection / close
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -223,7 +370,6 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
       Math.abs(dragBox.curY - dragBox.startY) >= 4;
     setDragBox(null);
     if (!moved) {
-      // Clicking empty area clears selection
       setSelectedIndices(new Set());
     }
   };
@@ -243,7 +389,28 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
     });
   };
 
+  const handleExportImage = async (action: 'copy' | 'save') => {
+    let dataUri: string | undefined;
+    if (showTranslatedOverlay && hasTranslation) {
+      dataUri = await renderTranslatedImageDataURI(
+        result.imageDataUri,
+        imgW,
+        imgH,
+        lines,
+        patchStyles
+      );
+    }
+    if (action === 'copy') {
+      await onCopyImage(dataUri);
+      flashCopied('img');
+    } else {
+      await onSaveImage(dataUri);
+    }
+  };
+
   const activeCopySelection = nativeSelectedText || selectedText;
+  const activeFullText =
+    showTranslatedOverlay && result.translatedFull ? result.translatedFull : result.fullText || '';
   const hasText = lines.length > 0;
 
   return (
@@ -252,14 +419,23 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
       <header className="drag-region flex h-12 shrink-0 items-center justify-between border-b border-border bg-surface/95 px-4 select-none">
         <div className="flex items-center gap-2.5">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
-            <ScanText size={16} />
+            {showTranslatedOverlay ? <Languages size={16} /> : <ScanText size={16} />}
           </span>
-          <span className="text-sm font-semibold text-foreground">提取文字</span>
+          <span className="text-sm font-semibold text-foreground">
+            {showTranslatedOverlay ? '实时翻译' : '提取文字'}
+          </span>
           {result.loading ? (
             <Chip size="sm" variant="soft" color="accent" className="h-5 text-[11px]">
               <span className="inline-flex items-center gap-1">
                 <Loader2 size={11} className="animate-spin" />
                 识别中
+              </span>
+            </Chip>
+          ) : result.translating ? (
+            <Chip size="sm" variant="soft" color="accent" className="h-5 text-[11px]">
+              <span className="inline-flex items-center gap-1">
+                <Loader2 size={11} className="animate-spin" />
+                翻译中
               </span>
             </Chip>
           ) : result.language ? (
@@ -269,8 +445,60 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
           ) : null}
         </div>
 
-        {/* Window Controls */}
-        <div className="no-drag flex items-center gap-1.5">
+        {/* Center Translate Controls + Window Controls */}
+        <div className="no-drag flex items-center gap-2">
+          <Select
+            aria-label="目标语言"
+            className="w-[108px]"
+            value={targetLang}
+            onChange={(v) => {
+              if (!v) return;
+              const nextLang = String(v);
+              setTargetLang(nextLang);
+              if (hasText && !result.loading) {
+                setShowTranslatedOverlay(true);
+                void onTranslate(nextLang);
+              }
+            }}
+          >
+            <Select.Trigger className="h-7 min-h-7 px-2 text-xs">
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                {TARGET_LANGUAGES.map((lang) => (
+                  <ListBox.Item key={lang} id={lang} textValue={lang}>
+                    {lang}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
+
+          <Button
+            size="sm"
+            variant={showTranslatedOverlay && hasTranslation ? 'primary' : 'secondary'}
+            className="h-7 px-2.5 text-xs"
+            isDisabled={!hasText || result.loading || result.translating}
+            onPress={() => {
+              if (hasTranslation && showTranslatedOverlay) {
+                setShowTranslatedOverlay(false);
+              } else if (hasTranslation) {
+                setShowTranslatedOverlay(true);
+              } else {
+                setShowTranslatedOverlay(true);
+                void onTranslate(targetLang);
+              }
+            }}
+          >
+            <Languages size={13} />
+            <span>{showTranslatedOverlay && hasTranslation ? '看原图' : 'AI 翻译'}</span>
+          </Button>
+
+          <div className="mx-1 h-4 w-[1px] bg-border" />
+
           <Button
             isIconOnly
             size="sm"
@@ -286,7 +514,7 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
             size="sm"
             variant="ghost"
             className="h-7 w-7 min-w-7 text-muted hover:bg-danger/20 hover:text-danger"
-            aria-label="关闭文字识别"
+            aria-label="关闭"
             onPress={onClose}
           >
             <X size={15} />
@@ -294,9 +522,9 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
         </div>
       </header>
 
-      {/* Main Split Workspace: Left Interactive Image + Right Layout-Preserved Text */}
+      {/* Main Split Workspace */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Pane: Screenshot with Direct-Select Overlays + Bottom Zoom Bar */}
+        {/* Left Pane: Screenshot + In-Place Translated Patches + Bottom Zoom Bar */}
         <div className="flex flex-1 flex-col overflow-hidden bg-[#16161a]">
           <div
             className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto p-5 select-none"
@@ -319,8 +547,44 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
                 className="block h-auto w-full select-none"
               />
 
-              {/* Interactive Bounding-Box Overlays (WeChat-style direct text selection on image) */}
+              {/* In-Place Translated Text Overlays (Pasted Back Directly Over Original Text!) */}
               {!result.loading &&
+                showTranslatedOverlay &&
+                lines.map((ln, idx) => {
+                  const translated = (ln.translatedText || '').trim();
+                  if (!translated) return null;
+                  const st = patchStyles[idx] || { bg: 'rgb(24,24,28)', fg: '#ffffff' };
+                  const isSel = selectedIndices.has(idx);
+                  return (
+                    <div
+                      key={`tr-${idx}-${ln.x}-${ln.y}`}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => toggleLineSelect(idx, e)}
+                      onMouseEnter={() => setHoveredIdx(idx)}
+                      onMouseLeave={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
+                      title={`${ln.text}\n→ ${translated}`}
+                      style={{
+                        left: `${Math.max(0, ((ln.x - 2) / imgW) * 100)}%`,
+                        top: `${Math.max(0, ((ln.y - 2) / imgH) * 100)}%`,
+                        minWidth: `${Math.min(100, ((ln.width + 4) / imgW) * 100)}%`,
+                        minHeight: `${Math.min(100, ((ln.height + 4) / imgH) * 100)}%`,
+                        backgroundColor: st.bg,
+                        color: st.fg,
+                        fontSize: `${Math.max(10, Math.round(ln.height * 0.78 * zoom))}px`,
+                        lineHeight: 1.15,
+                      }}
+                      className={`absolute flex cursor-pointer items-center whitespace-nowrap rounded-[3px] px-1 font-semibold shadow-xs ${
+                        isSel ? 'ring-2 ring-accent' : ''
+                      }`}
+                    >
+                      {translated}
+                    </div>
+                  );
+                })}
+
+              {/* Interactive Bounding-Box Overlays in Original OCR Mode */}
+              {!result.loading &&
+                (!showTranslatedOverlay || !hasTranslation) &&
                 lines.map((ln, idx) => {
                   const isSel = selectedIndices.has(idx);
                   const isHov = hoveredIdx === idx;
@@ -404,9 +668,8 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
           </div>
         </div>
 
-        {/* Right Pane: Layout-Preserved Native Drag-Selectable OCR Result */}
+        {/* Right Pane: Layout-Preserved Native Drag-Selectable Result */}
         <aside className="flex w-[43%] min-w-[330px] max-w-[490px] shrink-0 flex-col border-l border-border bg-surface">
-          {/* Mode Switcher Header (HeroUI Tabs single-line) */}
           <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
             <Tabs
               selectedKey={rightTab}
@@ -448,8 +711,13 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
             )}
           </div>
 
-          {/* Recognized Content Area */}
           <div className="min-h-0 flex-1 overflow-auto p-4">
+            {result.translateError && (
+              <div className="mb-3 rounded-xl border border-warning/35 bg-warning/10 px-3.5 py-2.5 text-xs text-warning">
+                {result.translateError}
+              </div>
+            )}
+
             {result.loading ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-muted">
                 <Loader2 size={24} className="animate-spin text-emerald-400" />
@@ -465,7 +733,6 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
                 <span className="text-xs">未检测到文字</span>
               </div>
             ) : rightTab === 'layout' ? (
-              /* Layout-Preserving View: pure native mouse drag-selection, zero click-toggle */
               <div className="relative min-h-full w-full cursor-text select-text text-[13.5px] leading-relaxed text-zinc-100 [&_*]:select-text">
                 {visualRows.map((row, rIdx) => {
                   const scaledGap =
@@ -511,7 +778,7 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
                                 : 'text-zinc-100'
                             }`}
                           >
-                            {item.line.text}
+                            {getLineDisplayText(item.line)}
                           </span>
                         );
                       })}
@@ -520,16 +787,14 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
                 })}
               </div>
             ) : (
-              /* Clean Plain-Text View preserving rows, column gaps & paragraph breaks */
               <textarea
                 readOnly
-                value={result.fullText || ''}
+                value={activeFullText}
                 className="h-full w-full resize-none select-text rounded-xl border border-border bg-surface-secondary p-3.5 font-sans text-[13.5px] leading-relaxed text-zinc-100 focus:outline-none"
               />
             )}
           </div>
 
-          {/* Bottom WeChat-style Action Bar */}
           <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-surface-secondary/70 px-4 py-3">
             <div className="flex items-center gap-2">
               {activeCopySelection ? (
@@ -550,12 +815,18 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
                   variant="primary"
                   isDisabled={!hasText || result.loading}
                   onPress={async () => {
-                    await onCopyText(result.fullText || '');
+                    await onCopyText(activeFullText);
                     flashCopied('all');
                   }}
                 >
                   {copiedFlag === 'all' ? <Check size={14} /> : <Copy size={14} />}
-                  <span>{copiedFlag === 'all' ? '已复制全文' : '复制全文'}</span>
+                  <span>
+                    {copiedFlag === 'all'
+                      ? '已复制'
+                      : showTranslatedOverlay && hasTranslation
+                      ? '复制译文'
+                      : '复制全文'}
+                  </span>
                 </Button>
               )}
 
@@ -565,7 +836,7 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
                   variant="secondary"
                   isDisabled={!hasText || result.loading}
                   onPress={async () => {
-                    await onCopyText(result.fullText || '');
+                    await onCopyText(activeFullText);
                     flashCopied('all');
                   }}
                 >
@@ -579,17 +850,24 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
               <Button
                 size="sm"
                 variant="secondary"
-                onPress={async () => {
-                  await onCopyImage();
-                  flashCopied('img');
-                }}
+                onPress={() => handleExportImage('copy')}
               >
                 {copiedFlag === 'img' ? <Check size={13.5} /> : <ImageIcon size={13.5} />}
-                <span>{copiedFlag === 'img' ? '已复制' : '复制图'}</span>
+                <span>
+                  {copiedFlag === 'img'
+                    ? '已复制'
+                    : showTranslatedOverlay && hasTranslation
+                    ? '复制译图'
+                    : '复制图'}
+                </span>
               </Button>
-              <Button size="sm" variant="secondary" onPress={onSaveImage}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onPress={() => handleExportImage('save')}
+              >
                 <Download size={13.5} />
-                <span>保存</span>
+                <span>{showTranslatedOverlay && hasTranslation ? '保存译图' : '保存'}</span>
               </Button>
             </div>
           </footer>

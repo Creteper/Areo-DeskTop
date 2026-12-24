@@ -488,7 +488,7 @@ type screenshotSession struct {
 	hoveredBtnID   string
 	closing        bool
 	savingDialog   bool
-	onOCR          func(pngBytes []byte, w, h int)
+	onOCR          func(pngBytes []byte, w, h int, mode string)
 
 	// WeChat-style annotation tools (rect, ellipse, arrow, pen, text)
 	activeTool     ssTool
@@ -699,8 +699,8 @@ func (s *screenshotSession) computeToolbarLayout() {
 	}
 
 	// Full WeChat-style icon toolbar (DPI-scaled):
-	// [□ Rect] [○ Ellipse] [↗ Arrow] [✎ Pen] [T Text] | [文 OCR] | [↶ Undo] [↓ Save] [✕ Cancel] [✓ 完成]
-	barW := s.dp(420)
+	// [□ Rect] [○ Ellipse] [↗ Arrow] [✎ Pen] [T Text] | [文 OCR] [译 Translate] | [↶ Undo] [↓ Save] [✕ Cancel] [✓ 完成]
+	barW := s.dp(456)
 	barH := s.dp(38)
 	gap := s.dp(8)
 	edgePad := s.dp(6)
@@ -752,8 +752,9 @@ func (s *screenshotSession) computeToolbarLayout() {
 	addBtn("pen", btnW)
 	addBtn("text", btnW)
 	curX += s.dp(8) // divider 1
-	// OCR tool
+	// OCR & AI Translate tools
 	addBtn("ocr", btnW)
+	addBtn("translate", btnW)
 	curX += s.dp(8) // divider 2
 	// Utility & finish group
 	addBtn("undo", btnW)
@@ -1162,9 +1163,9 @@ func (s *screenshotSession) renderFrame() {
 		th := s.toolbarRect.Height()
 		drawRoundedCard(buf, w, h, tx, ty, tw, th, s.dpf(8), 28, 28, 33, 0.96, 72, 72, 84)
 
-		// Two subtle hairline dividers: [draw tools] | [ocr] | [undo/save/cancel/done]
+		// Two subtle hairline dividers: [draw tools] | [ocr/translate] | [undo/save/cancel/done]
 		divPad := s.dp(9)
-		for _, divOff := range []int{s.dp(188), s.dp(232)} {
+		for _, divOff := range []int{s.dp(188), s.dp(268)} {
 			divX := tx + divOff
 			for dy := ty + divPad; dy < ty+th-divPad; dy++ {
 				blendPixelBGRA(buf, w, h, divX, dy, 74, 74, 86, 0.9)
@@ -1313,6 +1314,26 @@ func (s *screenshotSession) renderFrame() {
 				drawAALine(buf, w, h, cx-s.dpf(3.5), cy+s.dpf(0.4), cx+s.dpf(3.5), cy+s.dpf(0.4), sw, icR, icG, icB, 1)
 				drawAALine(buf, w, h, cx-s.dpf(3.5), cy+s.dpf(3.0), cx+s.dpf(1.5), cy+s.dpf(3.0), sw, icR, icG, icB, 1)
 
+			case "translate":
+				if hovered {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
+				}
+				// WeChat-style Translate icon (A / 文 split badge)
+				icR, icG, icB := byte(222), byte(224), byte(232)
+				if hovered {
+					icR, icG, icB = 7, 193, 96
+				}
+				sw := s.dpf(0.85)
+				// Top-left "A" glyph
+				drawAALine(buf, w, h, cx-5.8*s.dpiScale, cy+0.8*s.dpiScale, cx-3.2*s.dpiScale, cy-5.8*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-3.2*s.dpiScale, cy-5.8*s.dpiScale, cx-0.6*s.dpiScale, cy+0.8*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-4.8*s.dpiScale, cy-1.6*s.dpiScale, cx-1.6*s.dpiScale, cy-1.6*s.dpiScale, sw, icR, icG, icB, 1)
+				// Bottom-right "文" strokes
+				drawAALine(buf, w, h, cx+0.4*s.dpiScale, cy-0.5*s.dpiScale, cx+6.2*s.dpiScale, cy-0.5*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+3.3*s.dpiScale, cy-2.6*s.dpiScale, cx+3.3*s.dpiScale, cy-0.5*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+1.0*s.dpiScale, cy+5.8*s.dpiScale, cx+5.0*s.dpiScale, cy-0.2*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+1.6*s.dpiScale, cy+0.4*s.dpiScale, cx+5.8*s.dpiScale, cy+5.8*s.dpiScale, sw, icR, icG, icB, 1)
+
 			case "save":
 				if hovered {
 					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
@@ -1426,6 +1447,8 @@ func (s *screenshotSession) renderFrame() {
 				tip = "文字"
 			case "ocr":
 				tip = "提取文字"
+			case "translate":
+				tip = "AI 翻译"
 			case "undo":
 				if len(s.annotations) > 0 {
 					tip = "撤销 (Ctrl+Z)"
@@ -1493,7 +1516,7 @@ func (s *screenshotSession) finishCopy() {
 	_, _, _ = procDestroyWindow.Call(s.hwnd)
 }
 
-func (s *screenshotSession) finishOCR() {
+func (s *screenshotSession) finishOCR(mode string) {
 	if s.closing {
 		return
 	}
@@ -1510,7 +1533,7 @@ func (s *screenshotSession) finishOCR() {
 	_, _, _ = procReleaseCapture.Call()
 	_, _, _ = procDestroyWindow.Call(s.hwnd)
 	if cb != nil && len(pngBytes) > 0 {
-		go cb(pngBytes, imgW, imgH)
+		go cb(pngBytes, imgW, imgH, mode)
 	}
 }
 
@@ -1778,7 +1801,9 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 							s.renderFrame()
 						}
 					case "ocr":
-						s.finishOCR()
+						s.finishOCR("ocr")
+					case "translate":
+						s.finishOCR("translate")
 					case "done":
 						s.finishCopy()
 					case "save":
@@ -1969,7 +1994,7 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 			}
 		case 'O':
 			if s.phase == ssPhaseSelected {
-				s.finishOCR()
+				s.finishOCR("ocr")
 			}
 		case 0x2E, 0x08: // VK_DELETE or VK_BACK deletes selected annotation layer
 			if s.phase == ssPhaseSelected && s.editHwnd == 0 && s.selectedAnnIdx >= 0 && s.selectedAnnIdx < len(s.annotations) {
@@ -2071,8 +2096,8 @@ func StartScreenScreenshot() {
 	StartScreenScreenshotWithOCR(nil)
 }
 
-// StartScreenScreenshotWithOCR launches the native WeChat-style screenshot overlay with an OCR callback.
-func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
+// StartScreenScreenshotWithOCR launches the native WeChat-style screenshot overlay with an OCR/Translate callback.
+func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int, mode string)) {
 	if !screenshotRunning.CompareAndSwap(false, true) {
 		return
 	}

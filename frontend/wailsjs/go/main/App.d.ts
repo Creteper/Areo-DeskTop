@@ -12,6 +12,8 @@ export function CloseLauncher():Promise<void>;
 
 export function CloseOCRView():Promise<void>;
 
+export function CopyDataURIImage(arg1:string):Promise<boolean>;
+
 export function CopyOCRImage():Promise<boolean>;
 
 export function CopyTextToClipboard(arg1:string):Promise<boolean>;
@@ -27,6 +29,8 @@ export function DismissPopup(arg1:boolean):Promise<void>;
 export function ExecuteLauncherAction(arg1:string,arg2:main.LauncherItem,arg3:string):Promise<void>;
 
 export function ExecuteLauncherItem(arg1:main.LauncherItem):Promise<void>;
+
+export function FetchAllAIModels():Promise<Array<main.AIModelOption>>;
 
 export function GetActiveOCR():Promise<main.OCRResult>;
 
@@ -56,6 +60,8 @@ export function ResumeTodayFocus():Promise<main.AppState>;
 
 export function SaveBlocks(arg1:Array<main.ScheduleBlock>):Promise<main.AppState>;
 
+export function SaveDataURIImage(arg1:string):Promise<boolean>;
+
 export function SaveOCRImage():Promise<boolean>;
 
 export function SaveSettings(arg1:main.AppSettings):Promise<main.AppState>;
@@ -83,6 +89,8 @@ export function ToggleReviewResolved(arg1:string,arg2:string):Promise<main.AppSt
 export function ToggleTimelineItem(arg1:string):Promise<main.AppState>;
 
 export function ToggleTodo(arg1:string,arg2:string):Promise<main.AppState>;
+
+export function TranslateCurrentOCR(arg1:string):Promise<main.OCRResult>;
 
 export function TriggerPreviewPopup(arg1:string):Promise<void>;
 

@@ -5,6 +5,7 @@ import {
   AddTodo,
   CloseLauncher,
   CloseOCRView,
+  CopyDataURIImage,
   CopyOCRImage,
   CopyTextToClipboard,
   DeleteReviewItem,
@@ -12,6 +13,7 @@ import {
   DismissPopup,
   ExecuteLauncherAction,
   ExecuteLauncherItem,
+  FetchAllAIModels,
   GetActiveOCR,
   GetActivePopup,
   GetAppState,
@@ -26,6 +28,7 @@ import {
   RestoreHiddenLauncherItems,
   ResumeTodayFocus,
   SaveBlocks,
+  SaveDataURIImage,
   SaveOCRImage,
   SaveSettings,
   SearchLauncher,
@@ -36,6 +39,7 @@ import {
   ToggleBlockCompleted,
   ToggleReviewResolved,
   ToggleTodo,
+  TranslateCurrentOCR,
   TriggerPreviewPopup,
   TriggerScreenshot,
 } from '../wailsjs/go/main/App';
@@ -280,13 +284,20 @@ function App() {
               await CopyTextToClipboard(txt);
               showToast('文字已复制到剪贴板');
             }}
-            onCopyImage={async () => {
-              await CopyOCRImage();
+            onCopyImage={async (dataUri) => {
+              if (dataUri) {
+                await CopyDataURIImage(dataUri);
+              } else {
+                await CopyOCRImage();
+              }
               showToast('图片已复制到剪贴板');
             }}
-            onSaveImage={async () => {
-              const saved = await SaveOCRImage();
+            onSaveImage={async (dataUri) => {
+              const saved = dataUri ? await SaveDataURIImage(dataUri) : await SaveOCRImage();
               if (saved) showToast('图片已保存');
+            }}
+            onTranslate={async (targetLang) => {
+              await TranslateCurrentOCR(targetLang);
             }}
             onMinimize={() => MinimizeWindow()}
             onClose={() => CloseOCRView()}
@@ -355,6 +366,7 @@ function App() {
             onConsumeExternalTab={() => setExternalTab(null)}
             onOpenLauncher={() => OpenLauncher()}
             onTriggerScreenshot={() => TriggerScreenshot()}
+            onFetchAIModels={() => FetchAllAIModels()}
             onRebuildLauncherIndex={async () => {
               const n = await RebuildLauncherIndex();
               const rt = await GetRuntimeStatus();

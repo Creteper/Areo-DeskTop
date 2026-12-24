@@ -1608,23 +1608,49 @@ func (a *App) ToggleLauncher() {
 	}
 }
 
-// TriggerScreenshot launches the native WeChat-style screen capture overlay with OCR support.
+// TriggerScreenshot launches the native WeChat-style screen capture overlay with OCR & AI Translate support.
 func (a *App) TriggerScreenshot() {
-	go StartScreenScreenshotWithOCR(func(pngBytes []byte, w, h int) {
-		a.handleScreenshotOCR(pngBytes, w, h)
+	go StartScreenScreenshotWithOCR(func(pngBytes []byte, w, h int, mode string) {
+		a.handleScreenshotOCR(pngBytes, w, h, mode)
 	})
 }
 
-func (a *App) handleScreenshotOCR(pngBytes []byte, imgW, imgH int) {
+func (a *App) FetchAllAIModels() []AIModelOption {
+	state := a.ensureStore().Snapshot()
+	return FetchAllAIModels(state.Settings.AIProviders)
+}
+
+func (a *App) findTranslateProvider(settings AppSettings) (AIProvider, bool) {
+	for _, p := range settings.AIProviders {
+		if p.ID == settings.TranslateProviderID {
+			return p, true
+		}
+	}
+	return AIProvider{}, false
+}
+
+func (a *App) handleScreenshotOCR(pngBytes []byte, imgW, imgH int, mode string) {
 	if len(pngBytes) == 0 {
 		return
 	}
+	if mode != "translate" {
+		mode = "ocr"
+	}
+	settings := a.ensureStore().Snapshot().Settings
+	targetLang := settings.TranslateTargetLang
+	if targetLang == "" {
+		targetLang = "简体中文"
+	}
+
 	preview := &OCRResult{
 		ImageDataURI: "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes),
 		ImageWidth:   imgW,
 		ImageHeight:  imgH,
 		Lines:        []OCRLine{},
 		Loading:      true,
+		Translating:  mode == "translate",
+		Mode:         mode,
+		TargetLang:   targetLang,
 	}
 
 	a.mu.Lock()
@@ -1648,17 +1674,118 @@ func (a *App) handleScreenshotOCR(pngBytes []byte, imgW, imgH int) {
 		}()
 	}
 
-	// Run offline native Windows OCR asynchronously and push full bounding-box result to UI
+	// Run offline native Windows OCR asynchronously and optionally pipe to AI translation
 	go func() {
 		res := RunWindowsOCR(pngBytes, imgW, imgH)
 		res.Loading = false
+		res.Mode = mode
+		res.TargetLang = targetLang
+		if mode == "translate" && res.Error == "" && len(res.Lines) > 0 {
+			res.Translating = true
+		}
 		a.mu.Lock()
 		a.activeOCR = &res
 		a.mu.Unlock()
 		if a.ctx != nil {
 			wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", res)
 		}
+
+		if mode == "translate" && res.Error == "" && len(res.Lines) > 0 {
+			a.runTranslationOnActiveOCR(targetLang)
+		}
 	}()
+}
+
+func (a *App) runTranslationOnActiveOCR(targetLang string) OCRResult {
+	a.mu.Lock()
+	if a.activeOCR == nil {
+		a.mu.Unlock()
+		return OCRResult{}
+	}
+	cur := *a.activeOCR
+	cur.Lines = append([]OCRLine(nil), a.activeOCR.Lines...)
+	a.mu.Unlock()
+
+	settings := a.ensureStore().Snapshot().Settings
+	if targetLang == "" {
+		targetLang = settings.TranslateTargetLang
+	}
+	if targetLang == "" {
+		targetLang = "简体中文"
+	}
+
+	cur.Mode = "translate"
+	cur.TargetLang = targetLang
+	cur.Translating = true
+	cur.TranslateError = ""
+	a.mu.Lock()
+	a.activeOCR = &cur
+	a.mu.Unlock()
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", cur)
+	}
+
+	prov, ok := a.findTranslateProvider(settings)
+	if !ok || strings.TrimSpace(settings.TranslateModel) == "" {
+		cur.Translating = false
+		cur.TranslateError = "请先在「屏幕截图」设置中选择翻译模型"
+		a.mu.Lock()
+		a.activeOCR = &cur
+		a.mu.Unlock()
+		if a.ctx != nil {
+			wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", cur)
+		}
+		return cur
+	}
+
+	translated, err := TranslateOCRLines(prov, settings.TranslateModel, targetLang, cur.Lines)
+	cur.Translating = false
+	if err != nil {
+		cur.TranslateError = err.Error()
+	} else {
+		var joined []string
+		for i := range cur.Lines {
+			if i < len(translated) {
+				cur.Lines[i].TranslatedText = translated[i]
+				if strings.TrimSpace(translated[i]) != "" {
+					joined = append(joined, translated[i])
+				}
+			}
+		}
+		cur.TranslatedFull = strings.Join(joined, "\n")
+	}
+
+	a.mu.Lock()
+	a.activeOCR = &cur
+	a.mu.Unlock()
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", cur)
+	}
+	return cur
+}
+
+func (a *App) TranslateCurrentOCR(targetLang string) OCRResult {
+	return a.runTranslationOnActiveOCR(targetLang)
+}
+
+func decodePNGDataURI(dataURI string) []byte {
+	idx := strings.Index(dataURI, ",")
+	if idx < 0 {
+		return nil
+	}
+	b, err := base64.StdEncoding.DecodeString(dataURI[idx+1:])
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func (a *App) CopyDataURIImage(dataURI string) bool {
+	return copyPNGBytesToClipboard(decodePNGDataURI(dataURI))
+}
+
+func (a *App) SaveDataURIImage(dataURI string) bool {
+	return savePNGBytesWithDialog(decodePNGDataURI(dataURI))
 }
 
 func (a *App) GetActiveOCR() *OCRResult {

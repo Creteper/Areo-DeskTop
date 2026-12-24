@@ -17,6 +17,7 @@ import {
   Bell,
   BellRing,
   BookOpen,
+  Bot,
   CalendarClock,
   CalendarRange,
   Check,
@@ -62,6 +63,7 @@ import {
   formatReadableDuration,
 } from '../utils/format';
 import { playAppleChime } from '../utils/sound';
+import { AIProvidersPanel } from './AIProvidersPanel';
 import { BrandLogo } from './BrandLogo';
 import {
   DEFAULT_LAUNCHER_CONFIG,
@@ -69,6 +71,7 @@ import {
   LauncherAppearanceConfig,
 } from './LauncherView';
 import { MonthlyActivityCard } from './MonthlyActivityCard';
+import { ScreenshotSettingsPanel } from './ScreenshotSettingsPanel';
 import { WeekTimelineView } from './WeekTimelineView';
 
 type TabKey =
@@ -78,7 +81,9 @@ type TabKey =
   | 'review'
   | 'focus-settings'
   | 'launcher-general'
-  | 'launcher-appearance';
+  | 'launcher-appearance'
+  | 'screenshot-settings'
+  | 'ai-providers';
 type TodayViewMode = 'list' | 'timeline';
 
 function parseHotkeyTokens(spec: string): string[] {
@@ -158,6 +163,7 @@ interface DashboardViewProps {
   onConsumeExternalTab?: () => void;
   onOpenLauncher: () => void;
   onTriggerScreenshot: () => void;
+  onFetchAIModels: () => Promise<main.AIModelOption[]>;
   onRebuildLauncherIndex: () => Promise<void>;
   onRestoreHiddenLauncherItems: () => Promise<void>;
   onPreviewPopup: (blockId: string) => void;
@@ -201,6 +207,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onConsumeExternalTab,
   onOpenLauncher,
   onTriggerScreenshot,
+  onFetchAIModels,
   onRebuildLauncherIndex,
   onRestoreHiddenLauncherItems,
   onPreviewPopup,
@@ -256,7 +263,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       externalTab === 'preferences' ||
       externalTab === 'about' ||
       externalTab === 'launcher-general' ||
-      externalTab === 'launcher-appearance'
+      externalTab === 'launcher-appearance' ||
+      externalTab === 'screenshot-settings' ||
+      externalTab === 'ai-providers'
     ) {
       setTab(externalTab);
       onConsumeExternalTab?.();
@@ -460,8 +469,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <aside className="relative z-20 flex h-full w-[232px] shrink-0 p-2.5 pr-1.5">
         <Card className="flex h-full w-full flex-col justify-between rounded-[14px] border border-border bg-surface p-0 shadow-none">
           <Card.Content className="flex h-full w-full flex-col justify-between p-3">
-            {/* Top: macOS Traffic lights + Minimalist Brand Logo + Grouped Nav */}
-            <div className="flex w-full flex-col gap-2.5">
+            {/* Top: macOS Traffic lights + Minimalist Brand Logo + Scrollable Grouped Nav */}
+            <div className="flex min-h-0 w-full flex-1 flex-col gap-2.5 overflow-hidden">
               <div className="drag-region flex items-center justify-between px-0.5">
                 <div className="traffic-lights no-drag flex items-center gap-2">
                   <button
@@ -501,6 +510,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <Separator className="opacity-45" />
 
+              {/* Scrollable Sidebar Navigation Groups */}
+              <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
               {/* Top-level Root Items (Outside Groups: Preferences & About) */}
               <div className="no-drag flex w-full flex-col gap-1">
                 <button
@@ -644,6 +655,69 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     );
                   })}
                 </nav>
+              </div>
+
+              {/* Screenshot Standalone Group */}
+              <div className="no-drag flex w-full flex-col gap-1 pt-1">
+                <div className="px-2 pb-0.5 text-[11px] font-semibold tracking-wider text-zinc-500">
+                  屏幕截图
+                </div>
+                <nav className="flex w-full flex-col gap-1 rounded-[10px] border border-white/[0.06] bg-white/[0.02] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setTab('screenshot-settings')}
+                    className={`group flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2 py-1.5 text-left transition-colors duration-150 ${
+                      tab === 'screenshot-settings'
+                        ? 'bg-accent/18 text-white'
+                        : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                          tab === 'screenshot-settings'
+                            ? 'bg-accent text-white'
+                            : 'bg-white/[0.06] text-zinc-400 group-hover:text-zinc-100'
+                        }`}
+                      >
+                        <Scissors size={15} />
+                      </span>
+                      <span className="text-[13px] font-medium leading-none">截图与翻译</span>
+                    </div>
+                  </button>
+                </nav>
+              </div>
+
+              {/* AI Group */}
+              <div className="no-drag flex w-full flex-col gap-1 pt-1">
+                <div className="px-2 pb-0.5 text-[11px] font-semibold tracking-wider text-zinc-500">
+                  AI
+                </div>
+                <nav className="flex w-full flex-col gap-1 rounded-[10px] border border-white/[0.06] bg-white/[0.02] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setTab('ai-providers')}
+                    className={`group flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2 py-1.5 text-left transition-colors duration-150 ${
+                      tab === 'ai-providers'
+                        ? 'bg-accent/18 text-white'
+                        : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                          tab === 'ai-providers'
+                            ? 'bg-accent text-white'
+                            : 'bg-white/[0.06] text-zinc-400 group-hover:text-zinc-100'
+                        }`}
+                      >
+                        <Bot size={15} />
+                      </span>
+                      <span className="text-[13px] font-medium leading-none">AI 提供商</span>
+                    </div>
+                  </button>
+                </nav>
+              </div>
               </div>
             </div>
 
@@ -1444,6 +1518,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </>
             )}
 
+            {/* Screenshot Standalone Section */}
+            {tab === 'screenshot-settings' && (
+              <ScreenshotSettingsPanel
+                settings={state.settings}
+                hotkeyRegistered={status.screenshotHotkeyRegistered}
+                onUpdateSetting={updateSetting}
+                onOpenHotkeyModal={() => openHotkeyModal('screenshot')}
+                onTriggerScreenshot={onTriggerScreenshot}
+                onFetchModels={onFetchAIModels}
+                onGoAIProviders={() => setTab('ai-providers')}
+              />
+            )}
+
+            {/* AI Providers Standalone Section */}
+            {tab === 'ai-providers' && (
+              <AIProvidersPanel
+                providers={state.settings.aiProviders || []}
+                onSaveProviders={(next) => updateSetting({ aiProviders: next })}
+                onFetchModels={onFetchAIModels}
+              />
+            )}
+
             {/* Quick Launcher Group: General & Custom Hotkey */}
             {tab === 'launcher-general' && (
               <>
@@ -1560,93 +1656,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Screenshot Tool Global Hotkey Row */}
-                    <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface-secondary px-4 py-3.5 transition-colors hover:border-white/20 hover:bg-surface-tertiary">
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => openHotkeyModal('screenshot')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            openHotkeyModal('screenshot');
-                          }
-                        }}
-                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5"
-                      >
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-default text-foreground">
-                          <Scissors size={18} />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-foreground">屏幕截图</span>
-                            <Chip
-                              size="sm"
-                              variant="soft"
-                              color={
-                                !state.settings.screenshotEnabled
-                                  ? 'default'
-                                  : status.screenshotHotkeyRegistered
-                                  ? 'success'
-                                  : 'warning'
-                              }
-                              className="h-5 text-[10.5px]"
-                            >
-                              {!state.settings.screenshotEnabled
-                                ? '已关闭'
-                                : status.screenshotHotkeyRegistered
-                                ? '已就绪'
-                                : '可能被占用'}
-                            </Chip>
-                          </div>
-                          <div className="mt-0.5 text-xs text-muted">
-                            {state.settings.screenshotEnabled && !status.screenshotHotkeyRegistered
-                              ? `快捷键 ${
-                                  state.settings.screenshotHotkey || 'Alt+A'
-                                } 已被其他软件（如微信/QQ）占用，请点击右侧键帽更换为 Ctrl+Shift+A 或 F1。`
-                              : '自动识别窗口并框选，拖拽时显示像素放大镜；点击右侧键帽修改快捷键。'}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2.5">
-                        <Button size="sm" variant="secondary" onPress={onTriggerScreenshot}>
-                          <Scissors size={13} />
-                          <span>立即截图</span>
-                        </Button>
-                        <Switch
-                          isSelected={state.settings.screenshotEnabled}
-                          onChange={(checked) => updateSetting({ screenshotEnabled: checked })}
-                          aria-label="启用全局截图快捷键"
-                        >
-                          <Switch.Content>
-                            <Switch.Control>
-                              <Switch.Thumb />
-                            </Switch.Control>
-                          </Switch.Content>
-                        </Switch>
-                        <button
-                          type="button"
-                          onClick={() => openHotkeyModal('screenshot')}
-                          className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background/80 px-2.5 py-1.5 transition-colors hover:border-white/25"
-                        >
-                          {state.settings.screenshotEnabled ? (
-                            parseHotkeyTokens(state.settings.screenshotHotkey || 'Ctrl+Shift+A').map(
-                              (keyToken) => (
-                                <Kbd
-                                  key={keyToken}
-                                  className="min-w-[36px] justify-center rounded-md bg-accent/85 px-2.5 py-1 text-xs font-semibold text-white"
-                                >
-                                  <Kbd.Content>{keyToken}</Kbd.Content>
-                                </Kbd>
-                              )
-                            )
-                          ) : (
-                            <span className="px-2 py-0.5 text-xs text-muted">未设置</span>
-                          )}
-                        </button>
-                      </div>
-                    </div>
+                    {/* Screenshot moved to its own standalone sidebar section */}
 
                     <Separator />
 
