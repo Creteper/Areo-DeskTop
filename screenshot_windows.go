@@ -21,13 +21,18 @@ import (
 var (
 	comdlg32 = syscall.NewLazyDLL("comdlg32.dll")
 
-	procEnumWindows              = user32.NewProc("EnumWindows")
-	procLoadCursorW              = user32.NewProc("LoadCursorW")
-	procDwmGetWindowAttribute    = dwmapi.NewProc("DwmGetWindowAttribute")
-	procGetSaveFileNameW         = comdlg32.NewProc("GetSaveFileNameW")
-	procBeginPaint               = user32.NewProc("BeginPaint")
-	procEndPaint                 = user32.NewProc("EndPaint")
-	procInvalidateRect           = user32.NewProc("InvalidateRect")
+	procEnumWindows           = user32.NewProc("EnumWindows")
+	procLoadCursorW           = user32.NewProc("LoadCursorW")
+	procDwmGetWindowAttribute = dwmapi.NewProc("DwmGetWindowAttribute")
+	procGetSaveFileNameW      = comdlg32.NewProc("GetSaveFileNameW")
+	procBeginPaint            = user32.NewProc("BeginPaint")
+	procEndPaint              = user32.NewProc("EndPaint")
+	procInvalidateRect        = user32.NewProc("InvalidateRect")
+	procDrawTextW             = user32.NewProc("DrawTextW")
+	procCreateFontW           = gdi32.NewProc("CreateFontW")
+	procSetBkMode             = gdi32.NewProc("SetBkMode")
+	procSetTextColor          = gdi32.NewProc("SetTextColor")
+	procGdiFlush              = gdi32.NewProc("GdiFlush")
 )
 
 const (
@@ -58,7 +63,64 @@ const (
 
 	vkShift   = 0x10
 	vkControl = 0x11
+
+	bkTransparent    = 1
+	cleartypeQuality = 5
+	dtLeft           = 0x00000000
+	dtCenter         = 0x00000001
+	dtVCenter        = 0x00000004
+	dtSingleLine     = 0x00000020
+	dtNoPrefix       = 0x00000800
 )
+
+func createUIFont(height int32, weight int32, face string) uintptr {
+	facePtr, _ := syscall.UTF16PtrFromString(face)
+	hFont, _, _ := procCreateFontW.Call(
+		uintptr(height),
+		0, 0, 0,
+		uintptr(weight),
+		0, 0, 0,
+		1, // DEFAULT_CHARSET
+		0, // OUT_DEFAULT_PRECIS
+		0, // CLIP_DEFAULT_PRECIS
+		cleartypeQuality,
+		0, // DEFAULT_PITCH | FF_DONTCARE
+		uintptr(unsafe.Pointer(facePtr)),
+	)
+	return hFont
+}
+
+func drawGdiText(hdc, font uintptr, x, y, w, h int, text string, r, g, b byte, flags uintptr) {
+	if hdc == 0 || text == "" {
+		return
+	}
+	var oldFont uintptr
+	if font != 0 {
+		oldFont, _, _ = procSelectObject.Call(hdc, font)
+	}
+	_, _, _ = procSetBkMode.Call(hdc, bkTransparent)
+	colorRef := uintptr(uint32(r) | (uint32(g) << 8) | (uint32(b) << 16))
+	_, _, _ = procSetTextColor.Call(hdc, colorRef)
+	rc := WinRect{
+		Left:   int32(x),
+		Top:    int32(y),
+		Right:  int32(x + w),
+		Bottom: int32(y + h),
+	}
+	utf16, _ := syscall.UTF16FromString(text)
+	if len(utf16) > 1 {
+		_, _, _ = procDrawTextW.Call(
+			hdc,
+			uintptr(unsafe.Pointer(&utf16[0])),
+			uintptr(len(utf16)-1),
+			uintptr(unsafe.Pointer(&rc)),
+			flags|dtNoPrefix,
+		)
+	}
+	if oldFont != 0 {
+		_, _, _ = procSelectObject.Call(hdc, oldFont)
+	}
+}
 
 type paintStruct struct {
 	Hdc         uintptr
@@ -358,6 +420,9 @@ type screenshotSession struct {
 	memBmp    uintptr
 	memOldBmp uintptr
 	frameBits []byte
+	fontDim   uintptr
+	fontBtn   uintptr
+	fontLoupe uintptr
 
 	phase          ssPhase
 	cursorX        int
@@ -680,14 +745,14 @@ func (s *screenshotSession) drawMagnifier(buf []byte, w, h, localCX, localCY int
 		blendPixelBGRA(buf, w, h, c0x+cellSz-1, y, 255, 255, 255, 1)
 	}
 
-	// Bottom info: W x H + HEX + RGB
+	// Bottom info: crisp ClearType W × H + HEX + RGB (drawn via GDI on s.memDC)
 	cr, cg, cb := s.snap.pixelAt(s.cursorX, s.cursorY)
-	infoY := gy0 + gridSz + 8
-	sizeTxt := fmt.Sprintf("%dX%d", activeRect.Width(), activeRect.Height())
+	infoY := gy0 + gridSz + 5
+	sizeTxt := fmt.Sprintf("%d × %d", activeRect.Width(), activeRect.Height())
 	hexTxt := fmt.Sprintf("#%02X%02X%02X", cr, cg, cb)
-	rgbTxt := fmt.Sprintf("RGB %d,%d,%d", cr, cg, cb)
-	drawBitmapText(buf, w, h, mx+10, infoY, 1, sizeTxt+"  "+hexTxt, 255, 255, 255)
-	drawBitmapText(buf, w, h, mx+10, infoY+16, 1, rgbTxt, 175, 175, 186)
+	rgbTxt := fmt.Sprintf("RGB(%d, %d, %d)", cr, cg, cb)
+	drawGdiText(s.memDC, s.fontLoupe, mx+8, infoY, mw-16, 17, sizeTxt+"  "+hexTxt, 245, 245, 250, dtLeft|dtVCenter|dtSingleLine)
+	drawGdiText(s.memDC, s.fontLoupe, mx+8, infoY+18, mw-16, 16, rgbTxt, 168, 170, 182, dtLeft|dtVCenter|dtSingleLine)
 }
 
 func (s *screenshotSession) renderFrame() {
@@ -768,10 +833,13 @@ func (s *screenshotSession) renderFrame() {
 			}
 		}
 
-		// 5. Top-left dimension pill ("1280 X 720")
-		dimStr := fmt.Sprintf("%d X %d", active.Width(), active.Height())
-		pillW := len(dimStr)*6 + 16
-		pillH := 22
+		// 5. Top-left dimension pill ("1280 × 720") with crisp ClearType font
+		dimStr := fmt.Sprintf("%d × %d", active.Width(), active.Height())
+		pillW := len(dimStr)*8 + 20
+		if pillW < 76 {
+			pillW = 76
+		}
+		pillH := 25
 		px := lx0
 		py := ly0 - pillH - 6
 		if py < 6 {
@@ -780,8 +848,8 @@ func (s *screenshotSession) renderFrame() {
 		if px+pillW > w-6 {
 			px = w - pillW - 6
 		}
-		drawRoundedCard(buf, w, h, px, py, pillW, pillH, 6, 20, 20, 24, 0.90, 74, 74, 86)
-		drawBitmapText(buf, w, h, px+8, py+7, 1, dimStr, 255, 255, 255)
+		drawRoundedCard(buf, w, h, px, py, pillW, pillH, 7, 20, 20, 24, 0.92, 78, 78, 92)
+		drawGdiText(s.memDC, s.fontDim, px, py, pillW, pillH, dimStr, 250, 250, 255, dtCenter|dtVCenter|dtSingleLine)
 	}
 
 	// 6. Floating WeChat-style action toolbar when selection is locked
@@ -806,27 +874,28 @@ func (s *screenshotSession) renderFrame() {
 					bgR, bgG, bgB = 56, 56, 66
 				}
 				drawRoundedCard(buf, w, h, bx, by, bw, bh, 7, bgR, bgG, bgB, 1, 70, 70, 82)
-				drawBitmapText(buf, w, h, bx+16, by+11, 1, "SAVE", 235, 235, 242)
+				drawGdiText(s.memDC, s.fontBtn, bx, by, bw, bh, "保存", 238, 238, 244, dtCenter|dtVCenter|dtSingleLine)
 			case "cancel":
 				bgR, bgG, bgB := byte(38), byte(38), byte(45)
 				if hovered {
-					bgR, bgG, bgB = 82, 34, 38
+					bgR, bgG, bgB = 96, 36, 42
 				}
 				drawRoundedCard(buf, w, h, bx, by, bw, bh, 7, bgR, bgG, bgB, 1, 70, 70, 82)
-				drawBitmapText(buf, w, h, bx+14, by+11, 1, "ESC", 235, 235, 242)
+				drawGdiText(s.memDC, s.fontBtn, bx, by, bw, bh, "取消", 238, 238, 244, dtCenter|dtVCenter|dtSingleLine)
 			case "done":
 				bgR, bgG, bgB := byte(0), byte(111), byte(238)
 				if hovered {
 					bgR, bgG, bgB = 26, 132, 255
 				}
 				drawRoundedCard(buf, w, h, bx, by, bw, bh, 7, bgR, bgG, bgB, 1, 56, 152, 255)
-				drawBitmapText(buf, w, h, bx+18, by+11, 1, "COPY", 255, 255, 255)
+				drawGdiText(s.memDC, s.fontBtn, bx, by, bw, bh, "复制", 255, 255, 255, dtCenter|dtVCenter|dtSingleLine)
 			}
 		}
 	}
 
 	// 7. Live pixel magnifier loupe during hover, drag-select, and edge resize (exact WeChat feel!)
 	if s.phase == ssPhaseHover || s.phase == ssPhaseSelecting || s.phase == ssPhaseResizing {
+		_, _, _ = procGdiFlush.Call()
 		s.drawMagnifier(buf, w, h, s.cursorX-s.snap.originX, s.cursorY-s.snap.originY, active)
 	}
 
@@ -1248,6 +1317,22 @@ func StartScreenScreenshot() {
 		oldBmp, _, _ := procSelectObject.Call(memDC, memBmp)
 		defer procSelectObject.Call(memDC, oldBmp)
 
+		// Create crisp ClearType native Windows UI fonts once for the entire session
+		fontDim := createUIFont(-14, 600, "Microsoft YaHei UI")
+		fontBtn := createUIFont(-15, 600, "Microsoft YaHei UI")
+		fontLoupe := createUIFont(-13, 500, "Microsoft YaHei UI")
+		defer func() {
+			if fontDim != 0 {
+				_, _, _ = procDeleteObject.Call(fontDim)
+			}
+			if fontBtn != 0 {
+				_, _, _ = procDeleteObject.Call(fontBtn)
+			}
+			if fontLoupe != 0 {
+				_, _, _ = procDeleteObject.Call(fontLoupe)
+			}
+		}()
+
 		titlePtr, _ := syscall.UTF16PtrFromString("Areo DeskTop Screenshot")
 		hwnd, _, _ := procCreateWindowExW.Call(
 			wsExTopmost|wsExToolWindow,
@@ -1279,6 +1364,9 @@ func StartScreenScreenshot() {
 			memBmp:    memBmp,
 			memOldBmp: oldBmp,
 			frameBits: unsafe.Slice((*byte)(rawBits), snap.width*snap.height*4),
+			fontDim:   fontDim,
+			fontBtn:   fontBtn,
+			fontLoupe: fontLoupe,
 			phase:     ssPhaseHover,
 			cursorX:   cx,
 			cursorY:   cy,

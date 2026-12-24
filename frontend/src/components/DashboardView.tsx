@@ -125,6 +125,8 @@ function captureKeyPreview(e: KeyboardEvent): {
     mainKey = 'Enter';
   } else if (key === 'Backspace') {
     mainKey = 'Backspace';
+  } else if (key === 'PrintScreen' || e.code === 'PrintScreen') {
+    mainKey = 'PrintScreen';
   } else if (/^F([1-9]|1[0-2])$/i.test(key)) {
     mainKey = key.toUpperCase();
   } else if (e.code.startsWith('Key') && e.code.length === 4) {
@@ -140,7 +142,7 @@ function captureKeyPreview(e: KeyboardEvent): {
   }
 
   if (mods.length === 0) {
-    if (/^F([1-9]|1[0-2])$/.test(mainKey)) {
+    if (/^F([1-9]|1[0-2])$/.test(mainKey) || mainKey === 'PrintScreen') {
       return { keys: [mainKey], combo: mainKey, valid: true };
     }
     return { keys: [mainKey], combo: null, valid: false };
@@ -238,7 +240,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const openHotkeyModal = (target: 'launcher' | 'screenshot') => {
     const current =
       target === 'screenshot'
-        ? state.settings.screenshotHotkey || 'Alt+A'
+        ? state.settings.screenshotHotkey || 'Ctrl+Shift+A'
         : state.settings.launcherHotkey || 'Ctrl+Space';
     setDraftHotkeyKeys(parseHotkeyTokens(current));
     setDraftHotkeyCombo(current);
@@ -1598,7 +1600,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             </Chip>
                           </div>
                           <div className="mt-0.5 text-xs text-muted">
-                            自动识别窗口并框选，拖拽时显示像素放大镜；点击右侧键帽修改快捷键。
+                            {state.settings.screenshotEnabled && !status.screenshotHotkeyRegistered
+                              ? `快捷键 ${
+                                  state.settings.screenshotHotkey || 'Alt+A'
+                                } 已被其他软件（如微信/QQ）占用，请点击右侧键帽更换为 Ctrl+Shift+A 或 F1。`
+                              : '自动识别窗口并框选，拖拽时显示像素放大镜；点击右侧键帽修改快捷键。'}
                           </div>
                         </div>
                       </div>
@@ -1625,7 +1631,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background/80 px-2.5 py-1.5 transition-colors hover:border-white/25"
                         >
                           {state.settings.screenshotEnabled ? (
-                            parseHotkeyTokens(state.settings.screenshotHotkey || 'Alt+A').map(
+                            parseHotkeyTokens(state.settings.screenshotHotkey || 'Ctrl+Shift+A').map(
                               (keyToken) => (
                                 <Kbd
                                   key={keyToken}
@@ -2297,7 +2303,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {/* Preset Quick-Fill Row */}
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {(hotkeyModalTarget === 'screenshot'
-                    ? (['Alt+A', 'Ctrl+Shift+A', 'F1'] as const)
+                    ? (['Ctrl+Shift+A', 'Alt+A', 'F1', 'PrintScreen'] as const)
                     : (['Ctrl+Space', 'Alt+Space', 'Ctrl+Shift+Space'] as const)
                   ).map((preset) => (
                     <Button
@@ -2360,7 +2366,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   fullWidth
                   className="w-full"
                   onPress={() => {
-                    const def = hotkeyModalTarget === 'screenshot' ? 'Alt+A' : 'Ctrl+Space';
+                    const def = hotkeyModalTarget === 'screenshot' ? 'Ctrl+Shift+A' : 'Ctrl+Space';
                     setDraftHotkeyKeys(parseHotkeyTokens(def));
                     setDraftHotkeyCombo(def);
                     setDraftHotkeyValid(true);

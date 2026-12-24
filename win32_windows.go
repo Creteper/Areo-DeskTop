@@ -48,6 +48,7 @@ var (
 	procDefWindowProcW           = user32.NewProc("DefWindowProcW")
 	procDestroyWindow            = user32.NewProc("DestroyWindow")
 	procPostMessageW             = user32.NewProc("PostMessageW")
+	procSendMessageW             = user32.NewProc("SendMessageW")
 	procPostQuitMessage          = user32.NewProc("PostQuitMessage")
 	procGetMessageW              = user32.NewProc("GetMessageW")
 	procTranslateMessage         = user32.NewProc("TranslateMessage")
@@ -651,6 +652,8 @@ func parseLauncherHotkey(spec string) (uint32, uint32) {
 			vk = 0x0D
 		case "BACKSPACE":
 			vk = 0x08
+		case "PRINTSCREEN", "PRTSC", "SNAPSHOT":
+			vk = 0x2C
 		case "`", "BACKQUOTE", "TILDE":
 			vk = 0xC0
 		case "-":
@@ -696,9 +699,9 @@ func parseLauncherHotkey(spec string) (uint32, uint32) {
 		}
 	}
 
-	// Allow standalone F1..F12 (e.g. F1 for screenshot) as well as any modifier+key combo
-	isFuncKey := vk >= 0x70 && vk <= 0x7B
-	if vk == 0 || (mods == 0 && !isFuncKey) {
+	// Allow standalone F1..F12 and PrintScreen as well as any modifier+key combo
+	isStandaloneAllowed := (vk >= 0x70 && vk <= 0x7B) || vk == 0x2C
+	if vk == 0 || (mods == 0 && !isStandaloneAllowed) {
 		return modControl | modNoRepeat, vkSpace
 	}
 	return mods | modNoRepeat, vk
@@ -742,7 +745,7 @@ func (t *TrayManager) UpdateHotkey(enabled bool, spec string) {
 		t.hotkeySpec.Store(spec)
 	}
 	if t.hwnd != 0 {
-		_, _, _ = procPostMessageW.Call(t.hwnd, wmUpdateHotkey, 0, 0)
+		_, _, _ = procSendMessageW.Call(t.hwnd, wmUpdateHotkey, 0, 0)
 	}
 }
 
@@ -751,7 +754,7 @@ func (t *TrayManager) UpdateScreenshotHotkey(enabled bool, spec string) {
 		return
 	}
 	if spec == "" {
-		spec = "Alt+A"
+		spec = "Ctrl+Shift+A"
 	}
 	mods, vk := parseLauncherHotkey(spec)
 	t.screenshotEnabled.Store(enabled)
@@ -759,7 +762,7 @@ func (t *TrayManager) UpdateScreenshotHotkey(enabled bool, spec string) {
 	t.screenshotVK.Store(vk)
 	t.screenshotSpec.Store(spec)
 	if t.hwnd != 0 {
-		_, _, _ = procPostMessageW.Call(t.hwnd, wmUpdateHotkey, 0, 0)
+		_, _, _ = procSendMessageW.Call(t.hwnd, wmUpdateHotkey, 0, 0)
 	}
 }
 
@@ -780,7 +783,7 @@ func (t *TrayManager) IsScreenshotHotkeyRegistered() bool {
 func StartTray(callbacks TrayCallbacks, hotkeyEnabled bool, hotkeySpec string, screenshotEnabled bool, screenshotSpec string) *TrayManager {
 	mods, vk := parseLauncherHotkey(hotkeySpec)
 	if screenshotSpec == "" {
-		screenshotSpec = "Alt+A"
+		screenshotSpec = "Ctrl+Shift+A"
 	}
 	ssMods, ssVK := parseLauncherHotkey(screenshotSpec)
 	tm := &TrayManager{
