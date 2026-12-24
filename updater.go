@@ -23,7 +23,7 @@ import (
 const githubReleaseLatestAPI = "https://api.github.com/repos/Creteper/Areo-DeskTop/releases/latest"
 
 // appVersion is overridden at release build time via -ldflags "-X main.appVersion=vX.Y.Z".
-var appVersion = "v0.2.0"
+var appVersion = "v0.3.0"
 
 type UpdateStatus struct {
 	State          string `json:"state"` // "idle" | "checking" | "available" | "downloading" | "verifying" | "installing" | "up-to-date" | "error"
