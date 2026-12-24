@@ -101,6 +101,7 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
   const [zoom, setZoom] = useState(1);
   const [rightTab, setRightTab] = useState<'layout' | 'plain'>('layout');
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [nativeSelectedText, setNativeSelectedText] = useState('');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [copiedFlag, setCopiedFlag] = useState<'all' | 'sel' | 'img' | null>(null);
 
@@ -145,6 +146,16 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
       setCopiedFlag((prev) => (prev === kind ? null : prev));
     }, 1500);
   };
+
+  // Track native mouse drag selection in the right pane
+  useEffect(() => {
+    const onSelectionChange = () => {
+      const sel = (window.getSelection()?.toString() || '').trim();
+      setNativeSelectedText(sel);
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  }, []);
 
   // Support Ctrl+C for image-selected lines and Esc to clear selection / close
   useEffect(() => {
@@ -232,76 +243,34 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
     });
   };
 
+  const activeCopySelection = nativeSelectedText || selectedText;
   const hasText = lines.length > 0;
 
   return (
     <div className="areo-acrylic-base flex h-full w-full flex-col overflow-hidden rounded-[22px] border border-white/[0.11] text-foreground">
-      {/* Top WeChat-style Compact Toolbar & Frameless Drag Bar */}
-      <header
-        data-wails-drag
-        className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-surface/95 px-4 select-none"
-      >
+      {/* Top Clean Draggable Bar */}
+      <header className="drag-region flex h-12 shrink-0 items-center justify-between border-b border-border bg-surface/95 px-4 select-none">
         <div className="flex items-center gap-2.5">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
             <ScanText size={16} />
           </span>
-          <span className="text-sm font-semibold text-foreground">提取文字 · OCR</span>
+          <span className="text-sm font-semibold text-foreground">提取文字</span>
           {result.loading ? (
             <Chip size="sm" variant="soft" color="accent" className="h-5 text-[11px]">
               <span className="inline-flex items-center gap-1">
                 <Loader2 size={11} className="animate-spin" />
-                正在识别...
+                识别中
               </span>
             </Chip>
           ) : result.language ? (
             <Chip size="sm" variant="soft" color="success" className="h-5 text-[11px]">
-              {result.language} · {lines.length} 处文字
+              {result.language} · {lines.length} 处
             </Chip>
           ) : null}
         </div>
 
-        {/* Center Zoom & Quick Controls */}
-        <div
-          data-wails-no-drag
-          className="flex items-center gap-1 rounded-lg border border-border bg-background/70 px-1.5 py-0.5"
-        >
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            className="h-7 w-7 min-w-7"
-            aria-label="缩小"
-            onPress={() => setZoom((z) => Math.max(0.5, Number((z - 0.2).toFixed(2))))}
-          >
-            <ZoomOut size={14} />
-          </Button>
-          <span className="w-11 text-center font-mono text-[11.5px] text-muted">
-            {Math.round(zoom * 100)}%
-          </span>
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            className="h-7 w-7 min-w-7"
-            aria-label="放大"
-            onPress={() => setZoom((z) => Math.min(2.5, Number((z + 0.2).toFixed(2))))}
-          >
-            <ZoomIn size={14} />
-          </Button>
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            className="h-7 w-7 min-w-7"
-            aria-label="重置缩放"
-            onPress={() => setZoom(1)}
-          >
-            <RotateCcw size={13} />
-          </Button>
-        </div>
-
         {/* Window Controls */}
-        <div data-wails-no-drag className="flex items-center gap-1.5">
+        <div className="no-drag flex items-center gap-1.5">
           <Button
             isIconOnly
             size="sm"
@@ -327,92 +296,139 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
 
       {/* Main Split Workspace: Left Interactive Image + Right Layout-Preserved Text */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Pane: Screenshot with Interactive Direct-Select Text Overlays */}
-        <div
-          className="relative flex flex-1 items-center justify-center overflow-auto bg-[#16161a] p-5 select-none"
-          onMouseUp={handleImageMouseUp}
-        >
+        {/* Left Pane: Screenshot with Direct-Select Overlays + Bottom Zoom Bar */}
+        <div className="flex flex-1 flex-col overflow-hidden bg-[#16161a]">
           <div
-            ref={imgBoxRef}
-            onMouseDown={handleImageMouseDown}
-            onMouseMove={handleImageMouseMove}
-            style={{
-              width: `${Math.min(100, 100 * zoom)}%`,
-              maxWidth: `${Math.round(imgW * zoom)}px`,
-            }}
-            className="relative inline-block cursor-crosshair overflow-hidden rounded-lg border border-white/[0.08] bg-black/40 shadow-xl"
+            className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto p-5 select-none"
+            onMouseUp={handleImageMouseUp}
           >
-            <img
-              src={result.imageDataUri}
-              alt="Screenshot OCR"
-              draggable={false}
-              className="block h-auto w-full select-none"
-            />
-
-            {/* Interactive Bounding-Box Overlays (WeChat-style direct text selection on image) */}
-            {!result.loading &&
-              lines.map((ln, idx) => {
-                const isSel = selectedIndices.has(idx);
-                const isHov = hoveredIdx === idx;
-                return (
-                  <div
-                    key={`${idx}-${ln.x}-${ln.y}`}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={(e) => toggleLineSelect(idx, e)}
-                    onMouseEnter={() => setHoveredIdx(idx)}
-                    onMouseLeave={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
-                    title={ln.text}
-                    style={{
-                      left: `${(ln.x / imgW) * 100}%`,
-                      top: `${(ln.y / imgH) * 100}%`,
-                      width: `${Math.max(1.2, (ln.width / imgW) * 100)}%`,
-                      height: `${Math.max(1.8, (ln.height / imgH) * 100)}%`,
-                    }}
-                    className={`absolute cursor-pointer rounded-[2px] transition-colors ${
-                      isSel
-                        ? 'bg-accent/40 ring-1 ring-accent'
-                        : isHov
-                        ? 'bg-accent/20 ring-1 ring-accent/60'
-                        : 'bg-transparent hover:bg-accent/15'
-                    }`}
-                  />
-                );
-              })}
-
-            {/* Rubber-Band Drag Selection Rectangle */}
-            {dragBox && (
-              <div
-                style={{
-                  left: Math.min(dragBox.startX, dragBox.curX),
-                  top: Math.min(dragBox.startY, dragBox.curY),
-                  width: Math.abs(dragBox.curX - dragBox.startX),
-                  height: Math.abs(dragBox.curY - dragBox.startY),
-                }}
-                className="pointer-events-none absolute rounded-[2px] border border-accent bg-accent/20"
+            <div
+              ref={imgBoxRef}
+              onMouseDown={handleImageMouseDown}
+              onMouseMove={handleImageMouseMove}
+              style={{
+                width: `${Math.min(100, 100 * zoom)}%`,
+                maxWidth: `${Math.round(imgW * zoom)}px`,
+              }}
+              className="relative inline-block cursor-crosshair overflow-hidden rounded-lg border border-white/[0.08] bg-black/40 shadow-xl"
+            >
+              <img
+                src={result.imageDataUri}
+                alt="Screenshot OCR"
+                draggable={false}
+                className="block h-auto w-full select-none"
               />
-            )}
+
+              {/* Interactive Bounding-Box Overlays (WeChat-style direct text selection on image) */}
+              {!result.loading &&
+                lines.map((ln, idx) => {
+                  const isSel = selectedIndices.has(idx);
+                  const isHov = hoveredIdx === idx;
+                  return (
+                    <div
+                      key={`${idx}-${ln.x}-${ln.y}`}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => toggleLineSelect(idx, e)}
+                      onMouseEnter={() => setHoveredIdx(idx)}
+                      onMouseLeave={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
+                      title={ln.text}
+                      style={{
+                        left: `${(ln.x / imgW) * 100}%`,
+                        top: `${(ln.y / imgH) * 100}%`,
+                        width: `${Math.max(1.2, (ln.width / imgW) * 100)}%`,
+                        height: `${Math.max(1.8, (ln.height / imgH) * 100)}%`,
+                      }}
+                      className={`absolute cursor-pointer rounded-[2px] transition-colors ${
+                        isSel
+                          ? 'bg-accent/40 ring-1 ring-accent'
+                          : isHov
+                          ? 'bg-accent/20 ring-1 ring-accent/60'
+                          : 'bg-transparent hover:bg-accent/15'
+                      }`}
+                    />
+                  );
+                })}
+
+              {/* Rubber-Band Drag Selection Rectangle */}
+              {dragBox && (
+                <div
+                  style={{
+                    left: Math.min(dragBox.startX, dragBox.curX),
+                    top: Math.min(dragBox.startY, dragBox.curY),
+                    width: Math.abs(dragBox.curX - dragBox.startX),
+                    height: Math.abs(dragBox.curY - dragBox.startY),
+                  }}
+                  className="pointer-events-none absolute rounded-[2px] border border-accent bg-accent/20"
+                />
+              )}
+            </div>
           </div>
 
-          <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/[0.08] bg-black/65 px-3 py-1 text-[11px] text-zinc-400 backdrop-blur-xs">
-            在图片上直接点击或框选文字，按 Ctrl+C 复制选中内容
+          {/* Bottom Zoom Bar below Image */}
+          <div className="flex shrink-0 items-center justify-center border-t border-white/[0.06] bg-surface/50 py-2">
+            <div className="flex items-center gap-1 rounded-lg border border-border bg-background/80 px-1.5 py-0.5">
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 min-w-7"
+                aria-label="缩小"
+                onPress={() => setZoom((z) => Math.max(0.5, Number((z - 0.2).toFixed(2))))}
+              >
+                <ZoomOut size={14} />
+              </Button>
+              <span className="tabular w-11 text-center font-mono text-[11.5px] text-muted">
+                {Math.round(zoom * 100)}%
+              </span>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 min-w-7"
+                aria-label="放大"
+                onPress={() => setZoom((z) => Math.min(2.5, Number((z + 0.2).toFixed(2))))}
+              >
+                <ZoomIn size={14} />
+              </Button>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 min-w-7"
+                aria-label="重置缩放"
+                onPress={() => setZoom(1)}
+              >
+                <RotateCcw size={13} />
+              </Button>
+            </div>
           </div>
         </div>
 
-        {/* Right Pane: Layout-Preserved Selectable OCR Result */}
+        {/* Right Pane: Layout-Preserved Native Drag-Selectable OCR Result */}
         <aside className="flex w-[43%] min-w-[330px] max-w-[490px] shrink-0 flex-col border-l border-border bg-surface">
-          {/* Mode Switcher Header */}
+          {/* Mode Switcher Header (HeroUI Tabs single-line) */}
           <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
             <Tabs
               selectedKey={rightTab}
               onSelectionChange={(k) => setRightTab(k as 'layout' | 'plain')}
+              className="w-fit"
             >
-              <Tabs.ListContainer>
-                <Tabs.List aria-label="识别结果显示方式" className="h-8 bg-surface-secondary p-0.5">
-                  <Tabs.Tab id="layout" className="h-7 px-3 text-xs">
+              <Tabs.ListContainer className="w-fit shrink-0">
+                <Tabs.List
+                  aria-label="识别结果显示方式"
+                  className="flex w-fit flex-nowrap items-center"
+                >
+                  <Tabs.Tab
+                    id="layout"
+                    className="!w-auto shrink-0 whitespace-nowrap px-3.5 text-xs"
+                  >
                     按图排版
                     <Tabs.Indicator />
                   </Tabs.Tab>
-                  <Tabs.Tab id="plain" className="h-7 px-3 text-xs">
+                  <Tabs.Tab
+                    id="plain"
+                    className="!w-auto shrink-0 whitespace-nowrap px-3.5 text-xs"
+                  >
                     纯文本
                     <Tabs.Indicator />
                   </Tabs.Tab>
@@ -424,10 +440,10 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 px-2 text-xs text-muted"
+                className="h-7 shrink-0 px-2 text-xs text-muted"
                 onPress={() => setSelectedIndices(new Set())}
               >
-                清除选中 ({selectedIndices.size})
+                清除 ({selectedIndices.size})
               </Button>
             )}
           </div>
@@ -437,7 +453,7 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
             {result.loading ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-muted">
                 <Loader2 size={24} className="animate-spin text-emerald-400" />
-                <span className="text-xs">正在调用系统本地 OCR 引擎提取文字...</span>
+                <span className="text-xs">识别中...</span>
               </div>
             ) : result.error ? (
               <div className="rounded-xl border border-danger/30 bg-danger/10 p-4 text-xs text-danger">
@@ -446,35 +462,38 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
             ) : !hasText ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted">
                 <ScanText size={26} className="opacity-40" />
-                <span className="text-xs">未在当前截图区域检测到可识别文字</span>
+                <span className="text-xs">未检测到文字</span>
               </div>
             ) : rightTab === 'layout' ? (
-              /* Layout-Preserving View: mirrors image's exact Y/X row & column positions while remaining 100% drag-selectable! */
-              <div className="relative min-h-full w-full select-text text-[13.5px] leading-relaxed text-zinc-100">
+              /* Layout-Preserving View: pure native mouse drag-selection, zero click-toggle */
+              <div className="relative min-h-full w-full cursor-text select-text text-[13.5px] leading-relaxed text-zinc-100 [&_*]:select-text">
                 {visualRows.map((row, rIdx) => {
-                  // Scale vertical gap proportionally (clamped so huge empty margins stay ergonomic)
                   const scaledGap =
                     rIdx === 0
                       ? Math.min(72, Math.round((row.topY / imgH) * 180))
-                      : Math.min(44, Math.max(4, Math.round((row.gapBeforePx / Math.max(14, row.avgH)) * 10)));
+                      : Math.min(
+                          44,
+                          Math.max(4, Math.round((row.gapBeforePx / Math.max(14, row.avgH)) * 10))
+                        );
 
                   return (
                     <div
                       key={rIdx}
                       style={{ marginTop: `${scaledGap}px` }}
-                      className="relative flex min-h-[24px] w-full flex-wrap items-baseline"
+                      className="relative flex min-h-[24px] w-full flex-wrap items-baseline select-text"
                     >
                       {row.items.map((item, iIdx) => {
                         const isSel = selectedIndices.has(item.idx);
                         const isHov = hoveredIdx === item.idx;
-                        // Preserve horizontal indentation & multi-column spacing proportionally
                         const prevEndX =
                           iIdx === 0
                             ? 0
                             : row.items[iIdx - 1].line.x + row.items[iIdx - 1].line.width;
                         const deltaPct = Math.max(0, ((item.line.x - prevEndX) / imgW) * 100);
                         const marginLeftPct =
-                          iIdx === 0 ? Math.min(68, deltaPct) : Math.min(40, Math.max(2, deltaPct));
+                          iIdx === 0
+                            ? Math.min(68, deltaPct)
+                            : Math.min(40, Math.max(2, deltaPct));
 
                         return (
                           <span
@@ -483,18 +502,12 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
                             onMouseLeave={() =>
                               setHoveredIdx((prev) => (prev === item.idx ? null : prev))
                             }
-                            onClick={(e) => {
-                              // Only toggle if user didn't drag-select text inside the right pane
-                              if ((window.getSelection()?.toString() || '').length === 0) {
-                                toggleLineSelect(item.idx, e);
-                              }
-                            }}
                             style={{ marginLeft: `${marginLeftPct.toFixed(1)}%` }}
-                            className={`inline-block cursor-text rounded px-1 py-0.5 transition-colors ${
+                            className={`inline-block cursor-text select-text rounded px-1 py-0.5 transition-colors selection:bg-accent/55 selection:text-white ${
                               isSel
                                 ? 'bg-emerald-500/30 text-emerald-100 ring-1 ring-emerald-500/50'
                                 : isHov
-                                ? 'bg-white/[0.08] text-white'
+                                ? 'bg-white/[0.06] text-white'
                                 : 'text-zinc-100'
                             }`}
                           >
@@ -511,7 +524,7 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
               <textarea
                 readOnly
                 value={result.fullText || ''}
-                className="h-full w-full resize-none rounded-xl border border-border bg-surface-secondary p-3.5 font-sans text-[13.5px] leading-relaxed text-zinc-100 focus:outline-none"
+                className="h-full w-full resize-none select-text rounded-xl border border-border bg-surface-secondary p-3.5 font-sans text-[13.5px] leading-relaxed text-zinc-100 focus:outline-none"
               />
             )}
           </div>
@@ -519,12 +532,12 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
           {/* Bottom WeChat-style Action Bar */}
           <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-surface-secondary/70 px-4 py-3">
             <div className="flex items-center gap-2">
-              {selectedIndices.size > 0 ? (
+              {activeCopySelection ? (
                 <Button
                   size="sm"
                   variant="primary"
                   onPress={async () => {
-                    await onCopyText(selectedText);
+                    await onCopyText(activeCopySelection);
                     flashCopied('sel');
                   }}
                 >
@@ -546,7 +559,7 @@ export const OcrResultView: React.FC<OcrResultViewProps> = ({
                 </Button>
               )}
 
-              {selectedIndices.size > 0 && (
+              {activeCopySelection && (
                 <Button
                   size="sm"
                   variant="secondary"
