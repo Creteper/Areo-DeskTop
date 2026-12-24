@@ -10,6 +10,8 @@ export function AddTodo(arg1:string,arg2:string,arg3:string):Promise<main.AppSta
 
 export function CancelDeepSeekLogin():Promise<void>;
 
+export function CheckForUpdate():Promise<main.UpdateStatus>;
+
 export function CloseLauncher():Promise<void>;
 
 export function CloseOCRView():Promise<void>;
@@ -28,6 +30,8 @@ export function DeleteTodo(arg1:string,arg2:string):Promise<main.AppState>;
 
 export function DismissPopup(arg1:boolean):Promise<void>;
 
+export function DownloadAndInstallUpdate():Promise<void>;
+
 export function ExecuteLauncherAction(arg1:string,arg2:main.LauncherItem,arg3:string):Promise<void>;
 
 export function ExecuteLauncherItem(arg1:main.LauncherItem):Promise<void>;
@@ -41,6 +45,8 @@ export function GetActivePopup():Promise<main.PopupPayload>;
 export function GetAppState():Promise<main.AppState>;
 
 export function GetRuntimeStatus():Promise<main.RuntimeStatus>;
+
+export function GetUpdateStatus():Promise<main.UpdateStatus>;
 
 export function HideToTray():Promise<void>;
 

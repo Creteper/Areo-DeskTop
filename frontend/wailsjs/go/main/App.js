@@ -18,6 +18,10 @@ export function CancelDeepSeekLogin() {
   return window['go']['main']['App']['CancelDeepSeekLogin']();
 }
 
+export function CheckForUpdate() {
+  return window['go']['main']['App']['CheckForUpdate']();
+}
+
 export function CloseLauncher() {
   return window['go']['main']['App']['CloseLauncher']();
 }
@@ -54,6 +58,10 @@ export function DismissPopup(arg1) {
   return window['go']['main']['App']['DismissPopup'](arg1);
 }
 
+export function DownloadAndInstallUpdate() {
+  return window['go']['main']['App']['DownloadAndInstallUpdate']();
+}
+
 export function ExecuteLauncherAction(arg1, arg2, arg3) {
   return window['go']['main']['App']['ExecuteLauncherAction'](arg1, arg2, arg3);
 }
@@ -80,6 +88,10 @@ export function GetAppState() {
 
 export function GetRuntimeStatus() {
   return window['go']['main']['App']['GetRuntimeStatus']();
+}
+
+export function GetUpdateStatus() {
+  return window['go']['main']['App']['GetUpdateStatus']();
 }
 
 export function HideToTray() {

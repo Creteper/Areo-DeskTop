@@ -93,7 +93,7 @@ jobs:
       - name: Build Windows ${{ matrix.arch }} portable binary & NSIS installer
         shell: pwsh
         run: |
-          wails build -clean -platform windows/${{ matrix.arch }} -nsis
+          wails build -clean -platform windows/${{ matrix.arch }} -nsis -ldflags "-X main.appVersion=${{ needs.meta.outputs.tag }}"
           Get-ChildItem -Path build\bin | Select-Object Name, Length
 
       - name: Run Go unit tests (amd64)
@@ -173,7 +173,7 @@ jobs:
       - name: Build Linux amd64 binary
         shell: bash
         run: |
-          wails build -clean -platform linux/amd64 -tags webkit2_41
+          wails build -clean -platform linux/amd64 -tags webkit2_41 -ldflags "-X main.appVersion=${{ needs.meta.outputs.tag }}"
           ls -lh build/bin
 
       - name: Run Go unit tests (Linux)

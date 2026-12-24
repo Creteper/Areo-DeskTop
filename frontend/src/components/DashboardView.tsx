@@ -25,6 +25,7 @@ import {
   Clock,
   Coffee,
   CornerDownLeft,
+  Download,
   ExternalLink,
   Info,
   Keyboard,
@@ -48,8 +49,13 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import {
+  CheckForUpdate,
+  DownloadAndInstallUpdate,
+  GetUpdateStatus,
+} from '../../wailsjs/go/main/App';
 import { main } from '../../wailsjs/go/models';
-import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
+import { BrowserOpenURL, EventsOn } from '../../wailsjs/runtime/runtime';
 import logoIcon from '../assets/images/logo-icon.png';
 import baiduIcon from '../assets/images/engines/baidu.svg';
 import bilibiliIcon from '../assets/images/engines/bilibili.svg';
@@ -243,6 +249,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [draftHotkeyKeys, setDraftHotkeyKeys] = useState<string[]>([]);
   const [draftHotkeyCombo, setDraftHotkeyCombo] = useState<string | null>(null);
   const [draftHotkeyValid, setDraftHotkeyValid] = useState(true);
+  const [updateInfo, setUpdateInfo] = useState<main.UpdateStatus | null>(null);
+
+  useEffect(() => {
+    void GetUpdateStatus().then((st) => setUpdateInfo(st)).catch(() => {});
+    const off = EventsOn('areo:update-status', (st: main.UpdateStatus) => {
+      if (st) setUpdateInfo(main.UpdateStatus.createFrom(st));
+    });
+    return () => off();
+  }, []);
 
   const openHotkeyModal = (target: 'launcher' | 'screenshot') => {
     const current =
@@ -2074,7 +2089,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <BrandLogo size="md" />
                       <div className="flex flex-wrap items-center justify-center gap-1.5">
                         <Chip size="sm" variant="soft" color="accent" className="tabular h-5 px-2 text-[11px]">
-                          v0.1.0
+                          {status.appVersion || 'v0.2.0'}
                         </Chip>
                         <Chip size="sm" variant="soft" color="default" className="h-5 px-2 text-[11px]">
                           MIT License
@@ -2107,6 +2122,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       >
                         <span>GitHub 开源仓库</span>
                         <ExternalLink size={12} />
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant={updateInfo?.state === 'available' ? 'primary' : 'secondary'}
+                        isDisabled={
+                          updateInfo?.state === 'checking' ||
+                          updateInfo?.state === 'downloading' ||
+                          updateInfo?.state === 'installing'
+                        }
+                        onPress={() => {
+                          if (updateInfo?.state === 'available') {
+                            void DownloadAndInstallUpdate();
+                          } else {
+                            void CheckForUpdate();
+                          }
+                        }}
+                      >
+                        {updateInfo?.state === 'available' ? (
+                          <>
+                            <Download size={12.5} />
+                            <span>更新到 {updateInfo.latestVersion}</span>
+                          </>
+                        ) : updateInfo?.state === 'downloading' ? (
+                          <span>下载中 {updateInfo.progress}%</span>
+                        ) : updateInfo?.state === 'installing' ? (
+                          <span>校验通过，安装中...</span>
+                        ) : updateInfo?.state === 'checking' ? (
+                          <span>检查中...</span>
+                        ) : (
+                          <>
+                            <RefreshCw size={12.5} />
+                            <span>检查更新</span>
+                          </>
+                        )}
                       </Button>
 
                       <Button
@@ -2221,6 +2271,106 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </Switch.Control>
                         </Switch.Content>
                       </Switch>
+                    </div>
+
+                    <Separator />
+
+                    {/* Automatic GitHub Release Update with SHA-256 Verification */}
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-sm font-medium text-foreground">
+                            自动检查并更新（SHA-256 校验）
+                          </span>
+                          <Chip
+                            size="sm"
+                            variant="soft"
+                            color={
+                              updateInfo?.state === 'available'
+                                ? 'accent'
+                                : updateInfo?.state === 'error'
+                                ? 'danger'
+                                : updateInfo?.state === 'up-to-date'
+                                ? 'success'
+                                : 'default'
+                            }
+                            className="h-5 text-[10.5px]"
+                          >
+                            {updateInfo?.state === 'checking'
+                              ? '检查中...'
+                              : updateInfo?.state === 'available'
+                              ? `新版本 ${updateInfo.latestVersion}`
+                              : updateInfo?.state === 'downloading'
+                              ? `下载中 ${updateInfo.progress}%`
+                              : updateInfo?.state === 'installing'
+                              ? 'SHA-256 通过，安装中...'
+                              : updateInfo?.state === 'up-to-date'
+                              ? `已是最新 (${status.appVersion || 'v0.2.0'})`
+                              : updateInfo?.state === 'error'
+                              ? '更新失败'
+                              : status.appVersion || 'v0.2.0'}
+                          </Chip>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <Button
+                            size="sm"
+                            variant={updateInfo?.state === 'available' ? 'primary' : 'secondary'}
+                            isDisabled={
+                              updateInfo?.state === 'checking' ||
+                              updateInfo?.state === 'downloading' ||
+                              updateInfo?.state === 'installing'
+                            }
+                            onPress={() => {
+                              if (updateInfo?.state === 'available') {
+                                void DownloadAndInstallUpdate();
+                              } else {
+                                void CheckForUpdate();
+                              }
+                            }}
+                          >
+                            {updateInfo?.state === 'available' ? (
+                              <>
+                                <Download size={13} />
+                                <span>立即更新</span>
+                              </>
+                            ) : (
+                              <>
+                                <RefreshCw
+                                  size={13}
+                                  className={updateInfo?.state === 'checking' ? 'animate-spin' : ''}
+                                />
+                                <span>检查更新</span>
+                              </>
+                            )}
+                          </Button>
+
+                          <Switch
+                            isSelected={state.settings.autoUpdate ?? true}
+                            onChange={(checked) => updateSetting({ autoUpdate: checked })}
+                            aria-label="自动检查并更新"
+                          >
+                            <Switch.Content>
+                              <Switch.Control>
+                                <Switch.Thumb />
+                              </Switch.Control>
+                            </Switch.Content>
+                          </Switch>
+                        </div>
+                      </div>
+
+                      {updateInfo?.state === 'downloading' && (
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-secondary">
+                          <div
+                            className="h-full rounded-full bg-accent transition-all duration-150"
+                            style={{ width: `${Math.max(2, updateInfo.progress || 0)}%` }}
+                          />
+                        </div>
+                      )}
+
+                      {updateInfo?.state === 'error' && updateInfo.error && (
+                        <div className="text-xs text-danger">{updateInfo.error}</div>
+                      )}
                     </div>
 
                     <Separator />

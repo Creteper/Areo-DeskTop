@@ -53,6 +53,7 @@ export namespace main {
 	export class AppSettings {
 	    startDate: string;
 	    autoStart: boolean;
+	    autoUpdate: boolean;
 	    globalPopupEnabled: boolean;
 	    reminderStyle: string;
 	    toastPosition: string;
@@ -86,6 +87,7 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.startDate = source["startDate"];
 	        this.autoStart = source["autoStart"];
+	        this.autoUpdate = source["autoUpdate"];
 	        this.globalPopupEnabled = source["globalPopupEnabled"];
 	        this.reminderStyle = source["reminderStyle"];
 	        this.toastPosition = source["toastPosition"];
@@ -543,6 +545,7 @@ export namespace main {
 	    screenshotHotkeyRegistered: boolean;
 	    executablePath: string;
 	    dataFilePath: string;
+	    appVersion: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RuntimeStatus(source);
@@ -573,6 +576,7 @@ export namespace main {
 	        this.screenshotHotkeyRegistered = source["screenshotHotkeyRegistered"];
 	        this.executablePath = source["executablePath"];
 	        this.dataFilePath = source["dataFilePath"];
+	        this.appVersion = source["appVersion"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -595,6 +599,39 @@ export namespace main {
 	}
 	
 	
+	
+	export class UpdateStatus {
+	    state: string;
+	    currentVersion: string;
+	    latestVersion?: string;
+	    releaseUrl?: string;
+	    releaseNotes?: string;
+	    assetName?: string;
+	    assetUrl?: string;
+	    checksumUrl?: string;
+	    progress: number;
+	    verifiedSha256?: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.releaseUrl = source["releaseUrl"];
+	        this.releaseNotes = source["releaseNotes"];
+	        this.assetName = source["assetName"];
+	        this.assetUrl = source["assetUrl"];
+	        this.checksumUrl = source["checksumUrl"];
+	        this.progress = source["progress"];
+	        this.verifiedSha256 = source["verifiedSha256"];
+	        this.error = source["error"];
+	    }
+	}
 
 }
 

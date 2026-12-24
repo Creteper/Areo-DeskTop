@@ -43,6 +43,7 @@ type TimelineItem struct {
 type AppSettings struct {
 	StartDate             string `json:"startDate"` // YYYY-MM-DD, default 2026-12-14 (Next Monday)
 	AutoStart             bool   `json:"autoStart"`
+	AutoUpdate            bool   `json:"autoUpdate"`
 	GlobalPopupEnabled           bool   `json:"globalPopupEnabled"`
 	ReminderStyle                string `json:"reminderStyle"` // "modal" | "toast"
 	ToastPosition                string `json:"toastPosition"` // "top-center" | "top-left" | "top-right" | "bottom-left" | "bottom-right"
@@ -130,6 +131,7 @@ type RuntimeStatus struct {
 	ScreenshotHotkeyRegistered bool           `json:"screenshotHotkeyRegistered"`
 	ExecutablePath           string         `json:"executablePath"`
 	DataFilePath             string         `json:"dataFilePath"`
+	AppVersion               string         `json:"appVersion"`
 }
 
 type OCRWord struct {

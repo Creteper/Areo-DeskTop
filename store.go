@@ -161,6 +161,7 @@ func DefaultSettings() AppSettings {
 	return AppSettings{
 		StartDate:             "2026-12-14", // 下周一
 		AutoStart:             true,
+		AutoUpdate:            true,
 		GlobalPopupEnabled:           true,
 		ReminderStyle:                "modal",
 		ToastPosition:                "top-center",

@@ -48,6 +48,8 @@ type App struct {
 	activePopup      *PopupPayload
 	activeOCR        *OCRResult
 	activeOCRPNG     []byte
+	updateStatus     UpdateStatus
+	updatingNow      bool
 	triggeredToday   map[string]bool
 	snoozeTimer      *time.Timer
 	testTimer        *time.Timer
@@ -205,6 +207,17 @@ func (a *App) startup(ctx context.Context) {
 		time.Sleep(1200 * time.Millisecond)
 		a.evaluateSchedule(time.Now())
 	}()
+
+	// Automatic GitHub Release update check on startup (auto-downloads & SHA-256 verifies if enabled on installed binaries)
+	if state.Settings.AutoUpdate {
+		go func() {
+			time.Sleep(3500 * time.Millisecond)
+			st := a.CheckForUpdate()
+			if st.State == "available" && !isTempBinary {
+				_ = a.DownloadAndInstallUpdate()
+			}
+		}()
+	}
 }
 
 // onSystemResume is called by Wails when Windows wakes up from sleep/standby.
@@ -1054,8 +1067,9 @@ func (a *App) GetRuntimeStatus() RuntimeStatus {
 		LauncherIndexCount:         a.getLauncherIndexCount(),
 		LauncherHotkeyRegistered:   a.tray.IsHotkeyRegistered(),
 		ScreenshotHotkeyRegistered: a.tray.IsScreenshotHotkeyRegistered(),
-		ExecutablePath:           getExecutablePath(),
-		DataFilePath:             a.ensureStore().FilePath(),
+		ExecutablePath:             getExecutablePath(),
+		DataFilePath:               a.ensureStore().FilePath(),
+		AppVersion:                 appVersion,
 	}
 }
 
@@ -2211,6 +2225,97 @@ func (a *App) MinimizeWindow() {
 	if a.ctx != nil {
 		wailsRuntime.WindowMinimise(a.ctx)
 	}
+}
+
+func (a *App) GetUpdateStatus() UpdateStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.updateStatus.CurrentVersion == "" {
+		a.updateStatus.CurrentVersion = appVersion
+		a.updateStatus.State = "idle"
+	}
+	return a.updateStatus
+}
+
+func (a *App) setUpdateStatus(st UpdateStatus) {
+	a.mu.Lock()
+	a.updateStatus = st
+	a.mu.Unlock()
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:update-status", st)
+	}
+}
+
+func (a *App) CheckForUpdate() UpdateStatus {
+	a.setUpdateStatus(UpdateStatus{State: "checking", CurrentVersion: appVersion})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	st, _ := checkLatestGitHubRelease(ctx)
+	a.setUpdateStatus(st)
+	return st
+}
+
+func (a *App) DownloadAndInstallUpdate() error {
+	a.mu.Lock()
+	if a.updatingNow {
+		a.mu.Unlock()
+		return nil
+	}
+	cur := a.updateStatus
+	a.updatingNow = true
+	a.mu.Unlock()
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.updatingNow = false
+			a.mu.Unlock()
+		}()
+
+		if cur.State != "available" || cur.AssetURL == "" {
+			checked := a.CheckForUpdate()
+			if checked.State != "available" {
+				return
+			}
+			cur = checked
+		}
+
+		cur.State = "downloading"
+		cur.Progress = 0
+		cur.Error = ""
+		a.setUpdateStatus(cur)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+
+		localPath, verifiedHash, err := downloadAndVerifyAsset(ctx, cur, func(pct int) {
+			cur.State = "downloading"
+			cur.Progress = pct
+			a.setUpdateStatus(cur)
+		})
+		if err != nil {
+			cur.State = "error"
+			cur.Error = err.Error()
+			a.setUpdateStatus(cur)
+			return
+		}
+
+		cur.State = "installing"
+		cur.Progress = 100
+		cur.VerifiedSHA256 = verifiedHash
+		a.setUpdateStatus(cur)
+
+		if err := applyVerifiedUpdate(localPath); err != nil {
+			cur.State = "error"
+			cur.Error = fmt.Sprintf("启动更新失败: %v", err)
+			a.setUpdateStatus(cur)
+			return
+		}
+
+		time.Sleep(400 * time.Millisecond)
+		a.QuitApp()
+	}()
+	return nil
 }
 
 func (a *App) QuitApp() {
