@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"math"
 	"os"
@@ -240,37 +242,168 @@ func buildLayoutPreservedText(lines []OCRLine) ([]OCRLine, string) {
 	return ordered, strings.Join(textRows, "\n")
 }
 
-// RunWindowsOCR recognizes text and pixel bounding boxes from PNG bytes using native Windows.Media.Ocr.
-func RunWindowsOCR(pngBytes []byte, imgW, imgH int) OCRResult {
-	res := OCRResult{
-		ImageDataURI: "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes),
-		ImageWidth:   imgW,
-		ImageHeight:  imgH,
-		Lines:        []OCRLine{},
+// preprocessImageForOCR significantly boosts Windows.Media.Ocr accuracy on desktop screenshots:
+// 1. Automatically detects dark-mode screenshots (avg luminance < 125) and inverts them to crisp dark-on-white.
+// 2. Upscales small/normal UI fonts by 2x-3x via smooth bilinear interpolation (Windows OCR thrives at ~30px glyphs).
+// 3. Adds a clean white margin around all 4 edges so tightly cropped edge characters are never dropped.
+func preprocessImageForOCR(pngBytes []byte, forceInvert *bool) (outPNG []byte, scale float64, pad int, wasDark bool) {
+	srcImg, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		return pngBytes, 1.0, 0, false
 	}
-	if len(pngBytes) == 0 {
-		res.Error = "截图数据为空"
-		return res
+	b := srcImg.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	if sw <= 0 || sh <= 0 {
+		return pngBytes, 1.0, 0, false
 	}
 
+	// Sample average luminance & min/max luminance for adaptive contrast stretch
+	var sumLuma float64
+	sampleCount := 0
+	stepX := sw / 64
+	if stepX < 1 {
+		stepX = 1
+	}
+	stepY := sh / 64
+	if stepY < 1 {
+		stepY = 1
+	}
+	for y := b.Min.Y; y < b.Max.Y; y += stepY {
+		for x := b.Min.X; x < b.Max.X; x += stepX {
+			r16, g16, b16, _ := srcImg.At(x, y).RGBA()
+			luma := (0.299*float64(r16>>8) + 0.587*float64(g16>>8) + 0.114*float64(b16>>8))
+			sumLuma += luma
+			sampleCount++
+		}
+	}
+	avgLuma := 255.0
+	if sampleCount > 0 {
+		avgLuma = sumLuma / float64(sampleCount)
+	}
+	invert := avgLuma < 125.0
+	if forceInvert != nil {
+		invert = *forceInvert
+	}
+
+	// Choose upscale factor so small desktop UI fonts reach Windows OCR's sweet spot (~28-40px height)
+	maxSide := sw
+	if sh > maxSide {
+		maxSide = sh
+	}
+	scale = 2.0
+	if maxSide <= 360 {
+		scale = 3.0
+	} else if maxSide >= 1400 {
+		scale = 1.5
+	}
+	if float64(maxSide)*scale > 2400 {
+		scale = 2400.0 / float64(maxSide)
+	}
+	if scale < 1.0 {
+		scale = 1.0
+	}
+
+	dw := int(math.Round(float64(sw) * scale))
+	dh := int(math.Round(float64(sh) * scale))
+	pad = 24
+	outW := dw + pad*2
+	outH := dh + pad*2
+
+	// Extract source grayscale buffer (inverted for dark-mode screenshots, gently contrast-enhanced)
+	srcGray := make([]float64, sw*sh)
+	for y := 0; y < sh; y++ {
+		for x := 0; x < sw; x++ {
+			r16, g16, b16, _ := srcImg.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			g := 0.299*float64(r16>>8) + 0.587*float64(g16>>8) + 0.114*float64(b16>>8)
+			if invert {
+				g = 255.0 - g
+			}
+			// Mild S-curve contrast boost centered at 128 to sharpen anti-aliased UI glyphs
+			g = (g-128.0)*1.18 + 128.0
+			if g < 0 {
+				g = 0
+			} else if g > 255 {
+				g = 255
+			}
+			srcGray[y*sw+x] = g
+		}
+	}
+
+	dst := image.NewRGBA(image.Rect(0, 0, outW, outH))
+	// Fill margin with clean white
+	white := color.RGBA{255, 255, 255, 255}
+	for y := 0; y < outH; y++ {
+		for x := 0; x < outW; x++ {
+			dst.SetRGBA(x, y, white)
+		}
+	}
+
+	// Smooth bilinear upscale into padded center
+	for y := 0; y < dh; y++ {
+		fy := (float64(y)+0.5)/scale - 0.5
+		if fy < 0 {
+			fy = 0
+		} else if fy > float64(sh-1) {
+			fy = float64(sh - 1)
+		}
+		y0 := int(math.Floor(fy))
+		y1 := y0 + 1
+		if y1 >= sh {
+			y1 = sh - 1
+		}
+		wy := fy - float64(y0)
+
+		for x := 0; x < dw; x++ {
+			fx := (float64(x)+0.5)/scale - 0.5
+			if fx < 0 {
+				fx = 0
+			} else if fx > float64(sw-1) {
+				fx = float64(sw - 1)
+			}
+			x0 := int(math.Floor(fx))
+			x1 := x0 + 1
+			if x1 >= sw {
+				x1 = sw - 1
+			}
+			wx := fx - float64(x0)
+
+			v00 := srcGray[y0*sw+x0]
+			v10 := srcGray[y0*sw+x1]
+			v01 := srcGray[y1*sw+x0]
+			v11 := srcGray[y1*sw+x1]
+			val := (v00*(1-wx)+v10*wx)*(1-wy) + (v01*(1-wx)+v11*wx)*wy
+			c := byte(math.Round(val))
+			off := dst.PixOffset(x+pad, y+pad)
+			dst.Pix[off] = c
+			dst.Pix[off+1] = c
+			dst.Pix[off+2] = c
+			dst.Pix[off+3] = 255
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, dst); err != nil {
+		return pngBytes, 1.0, 0, invert
+	}
+	return buf.Bytes(), scale, pad, invert
+}
+
+func executeWindowsOCRScript(pngBytes []byte) (psOCRResponse, error) {
 	tmpImg, err := os.CreateTemp("", "areo-ocr-*.png")
 	if err != nil {
-		res.Error = fmt.Sprintf("创建临时图片失败: %v", err)
-		return res
+		return psOCRResponse{}, fmt.Errorf("创建临时图片失败: %v", err)
 	}
 	tmpImgPath := tmpImg.Name()
 	_, writeErr := tmpImg.Write(pngBytes)
 	_ = tmpImg.Close()
 	defer os.Remove(tmpImgPath)
 	if writeErr != nil {
-		res.Error = fmt.Sprintf("写入临时图片失败: %v", writeErr)
-		return res
+		return psOCRResponse{}, fmt.Errorf("写入临时图片失败: %v", writeErr)
 	}
 
 	tmpScript, err := os.CreateTemp("", "areo-ocr-*.ps1")
 	if err != nil {
-		res.Error = fmt.Sprintf("创建 OCR 脚本失败: %v", err)
-		return res
+		return psOCRResponse{}, fmt.Errorf("创建 OCR 脚本失败: %v", err)
 	}
 	tmpScriptPath := tmpScript.Name()
 	_, _ = tmpScript.Write([]byte{0xEF, 0xBB, 0xBF}) // UTF-8 BOM for PowerShell 5.1
@@ -295,8 +428,7 @@ func RunWindowsOCR(pngBytes []byte, imgW, imgH int) OCRResult {
 		if errMsg == "" {
 			errMsg = runErr.Error()
 		}
-		res.Error = "文字识别失败: " + errMsg
-		return res
+		return psOCRResponse{}, fmt.Errorf("文字识别失败: %s", errMsg)
 	}
 
 	rawOut := strings.TrimSpace(stdout.String())
@@ -306,7 +438,58 @@ func RunWindowsOCR(pngBytes []byte, imgW, imgH int) OCRResult {
 
 	var parsed psOCRResponse
 	if err := json.Unmarshal([]byte(rawOut), &parsed); err != nil {
-		res.Error = fmt.Sprintf("解析 OCR 结果失败: %v", err)
+		return psOCRResponse{}, fmt.Errorf("解析 OCR 结果失败: %v", err)
+	}
+	return parsed, nil
+}
+
+func remapOCRCoords(lines []OCRLine, scale float64, pad int, imgW, imgH int) {
+	if scale <= 0 {
+		scale = 1
+	}
+	clamp := func(v, maxV float64) float64 {
+		if v < 0 {
+			return 0
+		}
+		if v > maxV {
+			return maxV
+		}
+		return v
+	}
+	fw, fh := float64(imgW), float64(imgH)
+	for i := range lines {
+		lines[i].X = math.Round(clamp((lines[i].X-float64(pad))/scale, fw)*10) / 10
+		lines[i].Y = math.Round(clamp((lines[i].Y-float64(pad))/scale, fh)*10) / 10
+		lines[i].Width = math.Round(clamp(lines[i].Width/scale, fw-lines[i].X)*10) / 10
+		lines[i].Height = math.Round(clamp(lines[i].Height/scale, fh-lines[i].Y)*10) / 10
+		for j := range lines[i].Words {
+			w := &lines[i].Words[j]
+			w.X = math.Round(clamp((w.X-float64(pad))/scale, fw)*10) / 10
+			w.Y = math.Round(clamp((w.Y-float64(pad))/scale, fh)*10) / 10
+			w.Width = math.Round(clamp(w.Width/scale, fw-w.X)*10) / 10
+			w.Height = math.Round(clamp(w.Height/scale, fh-w.Y)*10) / 10
+		}
+	}
+}
+
+// RunWindowsOCR recognizes text and pixel bounding boxes from PNG bytes using native Windows.Media.Ocr
+// with adaptive dark-mode inversion, 2x-3x upscaling, and margin padding for high desktop UI accuracy.
+func RunWindowsOCR(pngBytes []byte, imgW, imgH int) OCRResult {
+	res := OCRResult{
+		ImageDataURI: "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes),
+		ImageWidth:   imgW,
+		ImageHeight:  imgH,
+		Lines:        []OCRLine{},
+	}
+	if len(pngBytes) == 0 {
+		res.Error = "截图数据为空"
+		return res
+	}
+
+	procPNG, scale, pad, wasDark := preprocessImageForOCR(pngBytes, nil)
+	parsed, err := executeWindowsOCRScript(procPNG)
+	if err != nil {
+		res.Error = err.Error()
 		return res
 	}
 	if parsed.Error != "" {
@@ -314,6 +497,18 @@ func RunWindowsOCR(pngBytes []byte, imgW, imgH int) OCRResult {
 		return res
 	}
 
+	// If primary pass detected no lines (e.g. mixed light/dark screenshot), retry opposite polarity automatically
+	if len(parsed.Lines) == 0 {
+		altInvert := !wasDark
+		altPNG, altScale, altPad, _ := preprocessImageForOCR(pngBytes, &altInvert)
+		if altParsed, altErr := executeWindowsOCRScript(altPNG); altErr == nil && altParsed.Error == "" && len(altParsed.Lines) > 0 {
+			parsed = altParsed
+			scale = altScale
+			pad = altPad
+		}
+	}
+
+	remapOCRCoords(parsed.Lines, scale, pad, imgW, imgH)
 	for i := range parsed.Lines {
 		parsed.Lines[i].Text = smartJoinOCRWords(parsed.Lines[i].Words, parsed.Lines[i].Text)
 	}
