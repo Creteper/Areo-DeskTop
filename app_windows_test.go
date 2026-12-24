@@ -19,6 +19,16 @@ func TestWindowsSpecificLauncherFeatures(t *testing.T) {
 		t.Fatalf("expected standalone F1 -> mods=%x vk=0x70, got mods=%x vk=%x", modNoRepeat, mods, vk)
 	}
 
+	// Test Windows DPAPI round-trip secret encryption for AI API keys
+	const sampleKey = "sk-areo-dpapi-test-123456"
+	enc := encryptLocalSecret(sampleKey)
+	if enc == sampleKey || len(enc) <= len(dpapiSecretPrefix) {
+		t.Fatalf("expected DPAPI encrypted secret to differ from plaintext, got %q", enc)
+	}
+	if dec := decryptLocalSecret(enc); dec != sampleKey {
+		t.Fatalf("expected DPAPI decrypt to recover %q, got %q", sampleKey, dec)
+	}
+
 	// Test custom Win32 eyedropper cursor creation
 	if hCur := createEyedropperCursor(); hCur == 0 {
 		t.Fatalf("expected createEyedropperCursor() to return a valid HCURSOR")

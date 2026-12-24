@@ -12,6 +12,7 @@ import {
 import {
   Bot,
   Check,
+  ExternalLink,
   Eye,
   EyeOff,
   Plus,
@@ -20,6 +21,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { main } from '../../wailsjs/go/models';
+import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 
 interface AIProvidersPanelProps {
   providers: main.AIProvider[];
@@ -306,6 +308,16 @@ export const AIProvidersPanel: React.FC<AIProvidersPanelProps> = ({
               <Separator />
 
               <div className="flex items-center justify-end gap-2">
+                {selectedProvider.id === 'deepseek' && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => BrowserOpenURL('https://platform.deepseek.com/api_keys')}
+                  >
+                    <ExternalLink size={13} />
+                    <span>打开 DeepSeek 控制台</span>
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="secondary"
@@ -332,7 +344,7 @@ export const AIProvidersPanel: React.FC<AIProvidersPanelProps> = ({
 
       {/* Add Custom AI Provider Modal */}
       <Modal isOpen={showAddModal} onOpenChange={setShowAddModal}>
-        <Modal.Backdrop variant="blur">
+        <Modal.Backdrop variant="blur" className="rounded-[24px] overflow-hidden">
           <Modal.Container placement="center" size="sm">
             <Modal.Dialog className="rounded-2xl border border-border bg-surface p-0">
               <Modal.Header className="px-6 pt-5 pb-2">

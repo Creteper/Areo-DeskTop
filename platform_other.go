@@ -182,6 +182,10 @@ func copyPNGBytesToClipboard(_ []byte) bool { return false }
 
 func savePNGBytesWithDialog(_ []byte) bool { return false }
 
+func encryptLocalSecret(plain string) string { return plain }
+
+func decryptLocalSecret(stored string) string { return stored }
+
 func setWindowsClipboardText(_ string) bool { return false }
 
 type TrayCallbacks struct {

@@ -465,6 +465,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="areo-acrylic-base relative flex h-full w-full overflow-hidden rounded-[24px] border border-white/[0.11] text-foreground">
+      {/* Persistent macOS Traffic Lights — stays crisp & clickable above any Modal Backdrop */}
+      <div className="traffic-lights no-drag fixed left-[24px] top-[24px] z-[120] flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleRedCloseClick}
+          title="关闭窗口"
+          className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#ff5f57] text-black/75 transition-transform active:scale-90"
+        >
+          <X size={7.5} strokeWidth={3} className="traffic-icon" />
+        </button>
+        <button
+          type="button"
+          onClick={onMinimize}
+          title="最小化窗口"
+          className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#febc2e] text-black/75 transition-transform active:scale-90"
+        >
+          <Minus size={7.5} strokeWidth={3} className="traffic-icon" />
+        </button>
+        <button
+          type="button"
+          onClick={onEnterPill}
+          title="切换为迷你专注浮窗"
+          className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#28c840] text-black/75 transition-transform active:scale-90"
+        >
+          <PictureInPicture2 size={6.5} strokeWidth={3} className="traffic-icon" />
+        </button>
+      </div>
+
       {/* ==================== COMPACT FLOATING HEROUI SIDEBAR ==================== */}
       <aside className="relative z-20 flex h-full w-[232px] shrink-0 p-2.5 pr-1.5">
         <Card className="flex h-full w-full flex-col justify-between rounded-[14px] border border-border bg-surface p-0 shadow-none">
@@ -472,32 +500,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Top: macOS Traffic lights + Minimalist Brand Logo + Scrollable Grouped Nav */}
             <div className="flex min-h-0 w-full flex-1 flex-col gap-2.5 overflow-hidden">
               <div className="drag-region flex items-center justify-between px-0.5">
-                <div className="traffic-lights no-drag flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleRedCloseClick}
-                    title="关闭窗口"
-                    className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#ff5f57] text-black/75 transition-transform active:scale-90"
-                  >
-                    <X size={7.5} strokeWidth={3} className="traffic-icon" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onMinimize}
-                    title="最小化窗口"
-                    className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#febc2e] text-black/75 transition-transform active:scale-90"
-                  >
-                    <Minus size={7.5} strokeWidth={3} className="traffic-icon" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onEnterPill}
-                    title="切换为迷你专注浮窗"
-                    className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#28c840] text-black/75 transition-transform active:scale-90"
-                  >
-                    <PictureInPicture2 size={6.5} strokeWidth={3} className="traffic-icon" />
-                  </button>
-                </div>
+                <div className="h-3 w-14 shrink-0" />
 
                 <Chip size="sm" variant="soft" color="default" className="tabular h-5 px-2 text-[10.5px]">
                   {status.weekdayLabel}
@@ -2283,7 +2286,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           if (!open) setHotkeyModalTarget(null);
         }}
       >
-        <Modal.Backdrop variant="blur">
+        <Modal.Backdrop variant="blur" className="rounded-[24px] overflow-hidden">
           <Modal.Container placement="center" size="sm">
             <Modal.Dialog className="rounded-2xl border border-border bg-surface p-0">
               <Modal.Header className="px-6 pt-5 pb-2">

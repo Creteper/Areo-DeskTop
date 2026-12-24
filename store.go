@@ -270,6 +270,9 @@ func (s *Store) load() error {
 		loaded.Settings.ScreenshotEnabled = true
 	}
 	loaded.Settings.AIProviders = mergeDefaultAIProviders(loaded.Settings.AIProviders)
+	for i := range loaded.Settings.AIProviders {
+		loaded.Settings.AIProviders[i].APIKey = decryptLocalSecret(loaded.Settings.AIProviders[i].APIKey)
+	}
 	if loaded.Settings.TranslateTargetLang == "" {
 		loaded.Settings.TranslateTargetLang = "简体中文"
 	}
@@ -315,12 +318,24 @@ func (s *Store) load() error {
 }
 
 func (s *Store) saveLocked() error {
-	data, err := json.MarshalIndent(s.state, "", "  ")
+	// Never persist plaintext AI API keys to disk: encrypt with Windows DPAPI before marshaling.
+	diskState := s.state
+	if len(s.state.Settings.AIProviders) > 0 {
+		encProviders := make([]AIProvider, len(s.state.Settings.AIProviders))
+		copy(encProviders, s.state.Settings.AIProviders)
+		for i := range encProviders {
+			if encProviders[i].APIKey != "" {
+				encProviders[i].APIKey = encryptLocalSecret(encProviders[i].APIKey)
+			}
+		}
+		diskState.Settings.AIProviders = encProviders
+	}
+	data, err := json.MarshalIndent(diskState, "", "  ")
 	if err != nil {
 		return err
 	}
 	tmpPath := s.filePath + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmpPath, s.filePath)
