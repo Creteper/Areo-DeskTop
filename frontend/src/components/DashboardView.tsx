@@ -17,6 +17,7 @@ import {
   Bell,
   BellRing,
   BookOpen,
+  Bot,
   CalendarClock,
   CalendarRange,
   Check,
@@ -24,6 +25,7 @@ import {
   Clock,
   Coffee,
   CornerDownLeft,
+  Download,
   ExternalLink,
   Info,
   Keyboard,
@@ -38,6 +40,7 @@ import {
   Power,
   RefreshCw,
   RotateCcw,
+  Scissors,
   Search,
   Settings,
   SlidersHorizontal,
@@ -46,8 +49,13 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import {
+  CheckForUpdate,
+  DownloadAndInstallUpdate,
+  GetUpdateStatus,
+} from '../../wailsjs/go/main/App';
 import { main } from '../../wailsjs/go/models';
-import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
+import { BrowserOpenURL, EventsOn } from '../../wailsjs/runtime/runtime';
 import logoIcon from '../assets/images/logo-icon.png';
 import baiduIcon from '../assets/images/engines/baidu.svg';
 import bilibiliIcon from '../assets/images/engines/bilibili.svg';
@@ -61,6 +69,7 @@ import {
   formatReadableDuration,
 } from '../utils/format';
 import { playAppleChime } from '../utils/sound';
+import { AIProvidersPanel } from './AIProvidersPanel';
 import { BrandLogo } from './BrandLogo';
 import {
   DEFAULT_LAUNCHER_CONFIG,
@@ -68,6 +77,7 @@ import {
   LauncherAppearanceConfig,
 } from './LauncherView';
 import { MonthlyActivityCard } from './MonthlyActivityCard';
+import { ScreenshotSettingsPanel } from './ScreenshotSettingsPanel';
 import { WeekTimelineView } from './WeekTimelineView';
 
 type TabKey =
@@ -77,7 +87,9 @@ type TabKey =
   | 'review'
   | 'focus-settings'
   | 'launcher-general'
-  | 'launcher-appearance';
+  | 'launcher-appearance'
+  | 'screenshot-settings'
+  | 'ai-providers';
 type TodayViewMode = 'list' | 'timeline';
 
 function parseHotkeyTokens(spec: string): string[] {
@@ -124,6 +136,8 @@ function captureKeyPreview(e: KeyboardEvent): {
     mainKey = 'Enter';
   } else if (key === 'Backspace') {
     mainKey = 'Backspace';
+  } else if (key === 'PrintScreen' || e.code === 'PrintScreen') {
+    mainKey = 'PrintScreen';
   } else if (/^F([1-9]|1[0-2])$/i.test(key)) {
     mainKey = key.toUpperCase();
   } else if (e.code.startsWith('Key') && e.code.length === 4) {
@@ -139,6 +153,9 @@ function captureKeyPreview(e: KeyboardEvent): {
   }
 
   if (mods.length === 0) {
+    if (/^F([1-9]|1[0-2])$/.test(mainKey) || mainKey === 'PrintScreen') {
+      return { keys: [mainKey], combo: mainKey, valid: true };
+    }
     return { keys: [mainKey], combo: null, valid: false };
   }
   const all = [...mods, mainKey];
@@ -151,6 +168,8 @@ interface DashboardViewProps {
   externalTab?: string | null;
   onConsumeExternalTab?: () => void;
   onOpenLauncher: () => void;
+  onTriggerScreenshot: () => void;
+  onFetchAIModels: () => Promise<main.AIModelOption[]>;
   onRebuildLauncherIndex: () => Promise<void>;
   onRestoreHiddenLauncherItems: () => Promise<void>;
   onPreviewPopup: (blockId: string) => void;
@@ -193,6 +212,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   externalTab,
   onConsumeExternalTab,
   onOpenLauncher,
+  onTriggerScreenshot,
+  onFetchAIModels,
   onRebuildLauncherIndex,
   onRestoreHiddenLauncherItems,
   onPreviewPopup,
@@ -222,17 +243,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [editingBlocks, setEditingBlocks] = useState<main.ScheduleBlock[] | null>(null);
   const [showClosePrompt, setShowClosePrompt] = useState(false);
   const [rememberCloseChoice, setRememberCloseChoice] = useState(true);
-  const [showHotkeyModal, setShowHotkeyModal] = useState(false);
+  const [hotkeyModalTarget, setHotkeyModalTarget] = useState<'launcher' | 'screenshot' | null>(
+    null
+  );
   const [draftHotkeyKeys, setDraftHotkeyKeys] = useState<string[]>([]);
   const [draftHotkeyCombo, setDraftHotkeyCombo] = useState<string | null>(null);
   const [draftHotkeyValid, setDraftHotkeyValid] = useState(true);
+  const [updateInfo, setUpdateInfo] = useState<main.UpdateStatus | null>(null);
 
-  const openHotkeyModal = () => {
-    const current = state.settings.launcherHotkey || 'Ctrl+Space';
+  useEffect(() => {
+    void GetUpdateStatus().then((st) => setUpdateInfo(st)).catch(() => {});
+    const off = EventsOn('areo:update-status', (st: main.UpdateStatus) => {
+      if (st) setUpdateInfo(main.UpdateStatus.createFrom(st));
+    });
+    return () => off();
+  }, []);
+
+  const openHotkeyModal = (target: 'launcher' | 'screenshot') => {
+    const current =
+      target === 'screenshot'
+        ? state.settings.screenshotHotkey || 'Ctrl+Shift+A'
+        : state.settings.launcherHotkey || 'Ctrl+Space';
     setDraftHotkeyKeys(parseHotkeyTokens(current));
     setDraftHotkeyCombo(current);
     setDraftHotkeyValid(true);
-    setShowHotkeyModal(true);
+    setHotkeyModalTarget(target);
   };
 
   useEffect(() => {
@@ -243,7 +278,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       externalTab === 'preferences' ||
       externalTab === 'about' ||
       externalTab === 'launcher-general' ||
-      externalTab === 'launcher-appearance'
+      externalTab === 'launcher-appearance' ||
+      externalTab === 'screenshot-settings' ||
+      externalTab === 'ai-providers'
     ) {
       setTab(externalTab);
       onConsumeExternalTab?.();
@@ -252,12 +289,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Listen for live key presses while the Flow-Launcher-style Hotkey Modal is open
   useEffect(() => {
-    if (!showHotkeyModal) return;
+    if (!hotkeyModalTarget) return;
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        setShowHotkeyModal(false);
+        setHotkeyModalTarget(null);
         return;
       }
       const captured = captureKeyPreview(e);
@@ -267,7 +304,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [showHotkeyModal]);
+  }, [hotkeyModalTarget]);
 
   const todayLog = useMemo(() => {
     return (
@@ -443,39 +480,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="areo-acrylic-base relative flex h-full w-full overflow-hidden rounded-[24px] border border-white/[0.11] text-foreground">
+      {/* Persistent macOS Traffic Lights — stays crisp & clickable above any Modal Backdrop */}
+      <div className="traffic-lights no-drag fixed left-[24px] top-[24px] z-[120] flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleRedCloseClick}
+          title="关闭窗口"
+          className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#ff5f57] text-black/75 transition-transform active:scale-90"
+        >
+          <X size={7.5} strokeWidth={3} className="traffic-icon" />
+        </button>
+        <button
+          type="button"
+          onClick={onMinimize}
+          title="最小化窗口"
+          className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#febc2e] text-black/75 transition-transform active:scale-90"
+        >
+          <Minus size={7.5} strokeWidth={3} className="traffic-icon" />
+        </button>
+        <button
+          type="button"
+          onClick={onEnterPill}
+          title="切换为迷你专注浮窗"
+          className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#28c840] text-black/75 transition-transform active:scale-90"
+        >
+          <PictureInPicture2 size={6.5} strokeWidth={3} className="traffic-icon" />
+        </button>
+      </div>
+
       {/* ==================== COMPACT FLOATING HEROUI SIDEBAR ==================== */}
       <aside className="relative z-20 flex h-full w-[232px] shrink-0 p-2.5 pr-1.5">
         <Card className="flex h-full w-full flex-col justify-between rounded-[14px] border border-border bg-surface p-0 shadow-none">
           <Card.Content className="flex h-full w-full flex-col justify-between p-3">
-            {/* Top: macOS Traffic lights + Minimalist Brand Logo + Grouped Nav */}
-            <div className="flex w-full flex-col gap-2.5">
+            {/* Top: macOS Traffic lights + Minimalist Brand Logo + Scrollable Grouped Nav */}
+            <div className="flex min-h-0 w-full flex-1 flex-col gap-2.5 overflow-hidden">
               <div className="drag-region flex items-center justify-between px-0.5">
-                <div className="traffic-lights no-drag flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleRedCloseClick}
-                    title="关闭窗口"
-                    className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#ff5f57] text-black/75 transition-transform active:scale-90"
-                  >
-                    <X size={7.5} strokeWidth={3} className="traffic-icon" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onMinimize}
-                    title="最小化窗口"
-                    className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#febc2e] text-black/75 transition-transform active:scale-90"
-                  >
-                    <Minus size={7.5} strokeWidth={3} className="traffic-icon" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onEnterPill}
-                    title="切换为迷你专注浮窗"
-                    className="flex h-3 w-3 cursor-pointer items-center justify-center rounded-full bg-[#28c840] text-black/75 transition-transform active:scale-90"
-                  >
-                    <PictureInPicture2 size={6.5} strokeWidth={3} className="traffic-icon" />
-                  </button>
-                </div>
+                <div className="h-3 w-14 shrink-0" />
 
                 <Chip size="sm" variant="soft" color="default" className="tabular h-5 px-2 text-[10.5px]">
                   {status.weekdayLabel}
@@ -488,6 +528,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <Separator className="opacity-45" />
 
+              {/* Scrollable Sidebar Navigation Groups */}
+              <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pb-2 pr-0.5">
               {/* Top-level Root Items (Outside Groups: Preferences & About) */}
               <div className="no-drag flex w-full flex-col gap-1">
                 <button
@@ -632,10 +674,73 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   })}
                 </nav>
               </div>
+
+              {/* Screenshot Standalone Group */}
+              <div className="no-drag flex w-full flex-col gap-1 pt-1">
+                <div className="px-2 pb-0.5 text-[11px] font-semibold tracking-wider text-zinc-500">
+                  屏幕截图
+                </div>
+                <nav className="flex w-full flex-col gap-1 rounded-[10px] border border-white/[0.06] bg-white/[0.02] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setTab('screenshot-settings')}
+                    className={`group flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2 py-1.5 text-left transition-colors duration-150 ${
+                      tab === 'screenshot-settings'
+                        ? 'bg-accent/18 text-white'
+                        : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                          tab === 'screenshot-settings'
+                            ? 'bg-accent text-white'
+                            : 'bg-white/[0.06] text-zinc-400 group-hover:text-zinc-100'
+                        }`}
+                      >
+                        <Scissors size={15} />
+                      </span>
+                      <span className="text-[13px] font-medium leading-none">截图与翻译</span>
+                    </div>
+                  </button>
+                </nav>
+              </div>
+
+              {/* AI Group */}
+              <div className="no-drag flex w-full flex-col gap-1 pt-1">
+                <div className="px-2 pb-0.5 text-[11px] font-semibold tracking-wider text-zinc-500">
+                  AI
+                </div>
+                <nav className="flex w-full flex-col gap-1 rounded-[10px] border border-white/[0.06] bg-white/[0.02] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setTab('ai-providers')}
+                    className={`group flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2 py-1.5 text-left transition-colors duration-150 ${
+                      tab === 'ai-providers'
+                        ? 'bg-accent/18 text-white'
+                        : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                          tab === 'ai-providers'
+                            ? 'bg-accent text-white'
+                            : 'bg-white/[0.06] text-zinc-400 group-hover:text-zinc-100'
+                        }`}
+                      >
+                        <Bot size={15} />
+                      </span>
+                      <span className="text-[13px] font-medium leading-none">AI 提供商</span>
+                    </div>
+                  </button>
+                </nav>
+              </div>
+              </div>
             </div>
 
             {/* Bottom Sidebar Live Focus Status & Symmetrical Full-Width Buttons */}
-            <div className="no-drag flex w-full flex-col gap-2">
+            <div className="no-drag mt-2 flex w-full shrink-0 flex-col gap-2 border-t border-white/[0.06] pt-2.5">
               <div className="w-full rounded-[10px] border border-border bg-surface-secondary px-2.5 py-2">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
@@ -1431,6 +1536,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </>
             )}
 
+            {/* Screenshot Standalone Section */}
+            {tab === 'screenshot-settings' && (
+              <ScreenshotSettingsPanel
+                settings={state.settings}
+                hotkeyRegistered={status.screenshotHotkeyRegistered}
+                onUpdateSetting={updateSetting}
+                onOpenHotkeyModal={() => openHotkeyModal('screenshot')}
+                onTriggerScreenshot={onTriggerScreenshot}
+                onFetchModels={onFetchAIModels}
+                onGoAIProviders={() => setTab('ai-providers')}
+              />
+            )}
+
+            {/* AI Providers Standalone Section */}
+            {tab === 'ai-providers' && (
+              <AIProvidersPanel
+                providers={state.settings.aiProviders || []}
+                onSaveProviders={(next) => updateSetting({ aiProviders: next })}
+                onFetchModels={onFetchAIModels}
+              />
+            )}
+
             {/* Quick Launcher Group: General & Custom Hotkey */}
             {tab === 'launcher-general' && (
               <>
@@ -1506,11 +1633,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div
                       role="button"
                       tabIndex={0}
-                      onClick={openHotkeyModal}
+                      onClick={() => openHotkeyModal('launcher')}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          openHotkeyModal();
+                          openHotkeyModal('launcher');
                         }
                       }}
                       className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-border bg-surface-secondary px-4 py-3.5 transition-colors hover:border-white/20 hover:bg-surface-tertiary"
@@ -1546,6 +1673,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         )}
                       </div>
                     </div>
+
+                    {/* Screenshot moved to its own standalone sidebar section */}
 
                     <Separator />
 
@@ -1614,9 +1743,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <div className="text-xs font-semibold text-muted">内置快捷搜索前缀与效率工具</div>
                       <div className="grid grid-cols-3 gap-2 text-xs">
                         {[
-                          { cmd: 's 关键词', desc: '默认搜索', icon: null, kind: 'search' },
+                          { cmd: '截图 / jt', desc: '屏幕截图', icon: null, kind: 'screenshot' },
                           { cmd: 'color / ys', desc: '颜色吸管', icon: null, kind: 'color' },
                           { cmd: 'ys #006FEE', desc: '颜色预览', icon: null, kind: 'palette' },
+                          { cmd: 's 关键词', desc: '默认搜索', icon: null, kind: 'search' },
                           { cmd: '(12+8)*5', desc: '数学计算器', icon: null, kind: 'calc' },
                           { cmd: 'b 关键词', desc: 'Bing 必应', icon: bingIcon, kind: 'img' },
                           { cmd: 'g 关键词', desc: 'Google 谷歌', icon: googleIcon, kind: 'img' },
@@ -1635,6 +1765,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   alt={c.desc}
                                   className="h-4 w-4 shrink-0 object-contain"
                                 />
+                              ) : c.kind === 'screenshot' ? (
+                                <Scissors size={14} className="shrink-0 text-accent" />
                               ) : c.kind === 'color' ? (
                                 <Pipette size={14} className="shrink-0 text-accent" />
                               ) : c.kind === 'palette' ? (
@@ -1957,7 +2089,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <BrandLogo size="md" />
                       <div className="flex flex-wrap items-center justify-center gap-1.5">
                         <Chip size="sm" variant="soft" color="accent" className="tabular h-5 px-2 text-[11px]">
-                          v0.1.0
+                          {status.appVersion || 'v0.2.0'}
                         </Chip>
                         <Chip size="sm" variant="soft" color="default" className="h-5 px-2 text-[11px]">
                           MIT License
@@ -1990,6 +2122,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       >
                         <span>GitHub 开源仓库</span>
                         <ExternalLink size={12} />
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant={updateInfo?.state === 'available' ? 'primary' : 'secondary'}
+                        isDisabled={
+                          updateInfo?.state === 'checking' ||
+                          updateInfo?.state === 'downloading' ||
+                          updateInfo?.state === 'installing'
+                        }
+                        onPress={() => {
+                          if (updateInfo?.state === 'available') {
+                            void DownloadAndInstallUpdate();
+                          } else {
+                            void CheckForUpdate();
+                          }
+                        }}
+                      >
+                        {updateInfo?.state === 'available' ? (
+                          <>
+                            <Download size={12.5} />
+                            <span>更新到 {updateInfo.latestVersion}</span>
+                          </>
+                        ) : updateInfo?.state === 'downloading' ? (
+                          <span>下载中 {updateInfo.progress}%</span>
+                        ) : updateInfo?.state === 'installing' ? (
+                          <span>校验通过，安装中...</span>
+                        ) : updateInfo?.state === 'checking' ? (
+                          <span>检查中...</span>
+                        ) : (
+                          <>
+                            <RefreshCw size={12.5} />
+                            <span>检查更新</span>
+                          </>
+                        )}
                       </Button>
 
                       <Button
@@ -2108,6 +2275,106 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <Separator />
 
+                    {/* Automatic GitHub Release Update with SHA-256 Verification */}
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-sm font-medium text-foreground">
+                            自动检查并更新（SHA-256 校验）
+                          </span>
+                          <Chip
+                            size="sm"
+                            variant="soft"
+                            color={
+                              updateInfo?.state === 'available'
+                                ? 'accent'
+                                : updateInfo?.state === 'error'
+                                ? 'danger'
+                                : updateInfo?.state === 'up-to-date'
+                                ? 'success'
+                                : 'default'
+                            }
+                            className="h-5 text-[10.5px]"
+                          >
+                            {updateInfo?.state === 'checking'
+                              ? '检查中...'
+                              : updateInfo?.state === 'available'
+                              ? `新版本 ${updateInfo.latestVersion}`
+                              : updateInfo?.state === 'downloading'
+                              ? `下载中 ${updateInfo.progress}%`
+                              : updateInfo?.state === 'installing'
+                              ? 'SHA-256 通过，安装中...'
+                              : updateInfo?.state === 'up-to-date'
+                              ? `已是最新 (${status.appVersion || 'v0.2.0'})`
+                              : updateInfo?.state === 'error'
+                              ? '更新失败'
+                              : status.appVersion || 'v0.2.0'}
+                          </Chip>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <Button
+                            size="sm"
+                            variant={updateInfo?.state === 'available' ? 'primary' : 'secondary'}
+                            isDisabled={
+                              updateInfo?.state === 'checking' ||
+                              updateInfo?.state === 'downloading' ||
+                              updateInfo?.state === 'installing'
+                            }
+                            onPress={() => {
+                              if (updateInfo?.state === 'available') {
+                                void DownloadAndInstallUpdate();
+                              } else {
+                                void CheckForUpdate();
+                              }
+                            }}
+                          >
+                            {updateInfo?.state === 'available' ? (
+                              <>
+                                <Download size={13} />
+                                <span>立即更新</span>
+                              </>
+                            ) : (
+                              <>
+                                <RefreshCw
+                                  size={13}
+                                  className={updateInfo?.state === 'checking' ? 'animate-spin' : ''}
+                                />
+                                <span>检查更新</span>
+                              </>
+                            )}
+                          </Button>
+
+                          <Switch
+                            isSelected={state.settings.autoUpdate ?? true}
+                            onChange={(checked) => updateSetting({ autoUpdate: checked })}
+                            aria-label="自动检查并更新"
+                          >
+                            <Switch.Content>
+                              <Switch.Control>
+                                <Switch.Thumb />
+                              </Switch.Control>
+                            </Switch.Content>
+                          </Switch>
+                        </div>
+                      </div>
+
+                      {updateInfo?.state === 'downloading' && (
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-secondary">
+                          <div
+                            className="h-full rounded-full bg-accent transition-all duration-150"
+                            style={{ width: `${Math.max(2, updateInfo.progress || 0)}%` }}
+                          />
+                        </div>
+                      )}
+
+                      {updateInfo?.state === 'error' && updateInfo.error && (
+                        <div className="text-xs text-danger">{updateInfo.error}</div>
+                      )}
+                    </div>
+
+                    <Separator />
+
                     <div className="flex items-center justify-between gap-4">
                       <div>
                         <div className="text-sm font-medium text-foreground">点击红色关闭按钮时</div>
@@ -2163,13 +2430,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Flow-Launcher-style Interactive Hotkey Recorder Modal (Official HeroUI Modal + Kbd + Alert) */}
-      <Modal isOpen={showHotkeyModal} onOpenChange={setShowHotkeyModal}>
-        <Modal.Backdrop variant="blur">
+      <Modal
+        isOpen={hotkeyModalTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setHotkeyModalTarget(null);
+        }}
+      >
+        <Modal.Backdrop variant="blur" className="rounded-[24px] overflow-hidden">
           <Modal.Container placement="center" size="sm">
             <Modal.Dialog className="rounded-2xl border border-border bg-surface p-0">
               <Modal.Header className="px-6 pt-5 pb-2">
                 <Modal.Heading className="text-base font-bold text-foreground">
-                  打开 Areo 快速启动
+                  {hotkeyModalTarget === 'screenshot' ? '屏幕截图快捷键' : '打开 Areo 快速启动'}
                 </Modal.Heading>
                 <p className="mt-1 text-xs text-muted">按下您想要用于此功能的键。</p>
               </Modal.Header>
@@ -2193,7 +2465,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {/* Preset Quick-Fill Row */}
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  {(['Ctrl+Space', 'Alt+Space', 'Ctrl+Shift+Space'] as const).map((preset) => (
+                  {(hotkeyModalTarget === 'screenshot'
+                    ? (['Ctrl+Shift+A', 'Alt+A', 'F1', 'PrintScreen'] as const)
+                    : (['Ctrl+Space', 'Alt+Space', 'Ctrl+Shift+Space'] as const)
+                  ).map((preset) => (
                     <Button
                       key={preset}
                       size="sm"
@@ -2216,7 +2491,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <Alert.Indicator />
                     <Alert.Content>
                       <Alert.Title className="text-xs font-medium">
-                        当前热键不可用。（需包含 Ctrl / Alt / Shift / Win 之一 + 主键）
+                        当前热键不可用。（需包含 Ctrl / Alt / Shift / Win 之一 + 主键，或单独 F1–F12）
                       </Alert.Title>
                     </Alert.Content>
                   </Alert>
@@ -2232,11 +2507,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   isDisabled={!draftHotkeyValid || !draftHotkeyCombo}
                   onPress={async () => {
                     if (!draftHotkeyCombo) return;
-                    await updateSetting({
-                      launcherHotkey: draftHotkeyCombo,
-                      launcherEnabled: true,
-                    });
-                    setShowHotkeyModal(false);
+                    if (hotkeyModalTarget === 'screenshot') {
+                      await updateSetting({
+                        screenshotHotkey: draftHotkeyCombo,
+                        screenshotEnabled: true,
+                      });
+                    } else {
+                      await updateSetting({
+                        launcherHotkey: draftHotkeyCombo,
+                        launcherEnabled: true,
+                      });
+                    }
+                    setHotkeyModalTarget(null);
                   }}
                 >
                   保存
@@ -2247,8 +2529,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   fullWidth
                   className="w-full"
                   onPress={() => {
-                    setDraftHotkeyKeys(['Ctrl', 'Space']);
-                    setDraftHotkeyCombo('Ctrl+Space');
+                    const def = hotkeyModalTarget === 'screenshot' ? 'Ctrl+Shift+A' : 'Ctrl+Space';
+                    setDraftHotkeyKeys(parseHotkeyTokens(def));
+                    setDraftHotkeyCombo(def);
                     setDraftHotkeyValid(true);
                   }}
                 >
@@ -2260,8 +2543,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   fullWidth
                   className="w-full"
                   onPress={async () => {
-                    await updateSetting({ launcherEnabled: false });
-                    setShowHotkeyModal(false);
+                    if (hotkeyModalTarget === 'screenshot') {
+                      await updateSetting({ screenshotEnabled: false });
+                    } else {
+                      await updateSetting({ launcherEnabled: false });
+                    }
+                    setHotkeyModalTarget(null);
                   }}
                 >
                   删除
@@ -2271,7 +2558,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   variant="secondary"
                   fullWidth
                   className="w-full"
-                  onPress={() => setShowHotkeyModal(false)}
+                  onPress={() => setHotkeyModalTarget(null)}
                 >
                   取消
                 </Button>

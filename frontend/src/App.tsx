@@ -4,11 +4,17 @@ import {
   AddReviewItem,
   AddTodo,
   CloseLauncher,
+  CloseOCRView,
+  CopyDataURIImage,
+  CopyOCRImage,
+  CopyTextToClipboard,
   DeleteReviewItem,
   DeleteTodo,
   DismissPopup,
   ExecuteLauncherAction,
   ExecuteLauncherItem,
+  FetchAllAIModels,
+  GetActiveOCR,
   GetActivePopup,
   GetAppState,
   GetRuntimeStatus,
@@ -22,6 +28,8 @@ import {
   RestoreHiddenLauncherItems,
   ResumeTodayFocus,
   SaveBlocks,
+  SaveDataURIImage,
+  SaveOCRImage,
   SaveSettings,
   SearchLauncher,
   SetPillHover,
@@ -31,7 +39,9 @@ import {
   ToggleBlockCompleted,
   ToggleReviewResolved,
   ToggleTodo,
+  TranslateCurrentOCR,
   TriggerPreviewPopup,
+  TriggerScreenshot,
 } from '../wailsjs/go/main/App';
 import { main } from '../wailsjs/go/models';
 import { EventsOn } from '../wailsjs/runtime/runtime';
@@ -39,6 +49,7 @@ import { DashboardView } from './components/DashboardView';
 import { GlobalPopupView } from './components/GlobalPopupView';
 import { LauncherView } from './components/LauncherView';
 import { MiniPillView } from './components/MiniPillView';
+import { OcrResultView } from './components/OcrResultView';
 import { playAppleChime } from './utils/sound';
 
 const DEFAULT_PILL_STATE = main.PillState.createFrom({
@@ -50,11 +61,12 @@ function App() {
   const [state, setState] = useState<main.AppState | null>(null);
   const [status, setStatus] = useState<main.RuntimeStatus | null>(null);
   const [windowMode, setWindowMode] = useState<
-    'loading' | 'dashboard' | 'popup' | 'pill' | 'launcher'
+    'loading' | 'dashboard' | 'popup' | 'pill' | 'launcher' | 'ocr'
   >('loading');
   const [externalTab, setExternalTab] = useState<string | null>(null);
   const [pillState, setPillState] = useState<main.PillState>(DEFAULT_PILL_STATE);
   const [popup, setPopup] = useState<main.PopupPayload | null>(null);
+  const [ocrResult, setOcrResult] = useState<main.OCRResult | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const soundEnabledRef = useRef(true);
   const lastChimeTriggerRef = useRef<string>('');
@@ -99,6 +111,14 @@ function App() {
       if (rt.windowMode === 'launcher') {
         isLauncherWindowRef.current = true;
         setWindowMode('launcher');
+      } else if (rt.windowMode === 'ocr') {
+        const ocr = await GetActiveOCR();
+        if (ocr) {
+          setOcrResult(main.OCRResult.createFrom(ocr));
+          setWindowMode('ocr');
+        } else {
+          setWindowMode('dashboard');
+        }
       } else if (rt.windowMode === 'popup' && pop) {
         activatePopup(pop);
       } else if (rt.windowMode === 'pill') {
@@ -120,11 +140,19 @@ function App() {
 
     const offMode = EventsOn('areo:mode', (mode: string) => {
       if (isLauncherWindowRef.current) return;
-      if (mode === 'pill' || mode === 'popup' || mode === 'dashboard') {
+      if (mode === 'pill' || mode === 'popup' || mode === 'dashboard' || mode === 'ocr') {
         setWindowMode(mode);
         if (mode !== 'popup') {
           setPopup(null);
         }
+      }
+    });
+
+    const offOcrResult = EventsOn('areo:ocr-result', (payload: main.OCRResult) => {
+      if (isLauncherWindowRef.current) return;
+      if (payload) {
+        setOcrResult(main.OCRResult.createFrom(payload));
+        setWindowMode('ocr');
       }
     });
 
@@ -166,6 +194,7 @@ function App() {
     return () => {
       offPopup();
       offMode();
+      offOcrResult();
       offPillState();
       offNavigate();
       offStateUpdated();
@@ -241,6 +270,39 @@ function App() {
           onExecuteAction={handleExecuteLauncherAction}
           onClose={() => CloseLauncher()}
         />
+      ) : windowMode === 'ocr' && ocrResult ? (
+        <motion.div
+          key="view-ocr"
+          className="h-full w-full"
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+        >
+          <OcrResultView
+            result={ocrResult}
+            onCopyText={async (txt) => {
+              await CopyTextToClipboard(txt);
+              showToast('文字已复制到剪贴板');
+            }}
+            onCopyImage={async (dataUri) => {
+              if (dataUri) {
+                await CopyDataURIImage(dataUri);
+              } else {
+                await CopyOCRImage();
+              }
+              showToast('图片已复制到剪贴板');
+            }}
+            onSaveImage={async (dataUri) => {
+              const saved = dataUri ? await SaveDataURIImage(dataUri) : await SaveOCRImage();
+              if (saved) showToast('图片已保存');
+            }}
+            onTranslate={async (targetLang) => {
+              await TranslateCurrentOCR(targetLang);
+            }}
+            onMinimize={() => MinimizeWindow()}
+            onClose={() => CloseOCRView()}
+          />
+        </motion.div>
       ) : windowMode === 'popup' && popup ? (
         <motion.div
           key="view-popup"
@@ -303,6 +365,8 @@ function App() {
             externalTab={externalTab}
             onConsumeExternalTab={() => setExternalTab(null)}
             onOpenLauncher={() => OpenLauncher()}
+            onTriggerScreenshot={() => TriggerScreenshot()}
+            onFetchAIModels={() => FetchAllAIModels()}
             onRebuildLauncherIndex={async () => {
               const n = await RebuildLauncherIndex();
               const rt = await GetRuntimeStatus();

@@ -8,7 +8,19 @@ export function AddTimelineItem(arg1:string,arg2:string,arg3:string,arg4:string)
 
 export function AddTodo(arg1:string,arg2:string,arg3:string):Promise<main.AppState>;
 
+export function CancelDeepSeekLogin():Promise<void>;
+
+export function CheckForUpdate():Promise<main.UpdateStatus>;
+
 export function CloseLauncher():Promise<void>;
+
+export function CloseOCRView():Promise<void>;
+
+export function CopyDataURIImage(arg1:string):Promise<boolean>;
+
+export function CopyOCRImage():Promise<boolean>;
+
+export function CopyTextToClipboard(arg1:string):Promise<boolean>;
 
 export function DeleteReviewItem(arg1:string,arg2:string):Promise<main.AppState>;
 
@@ -18,9 +30,15 @@ export function DeleteTodo(arg1:string,arg2:string):Promise<main.AppState>;
 
 export function DismissPopup(arg1:boolean):Promise<void>;
 
+export function DownloadAndInstallUpdate():Promise<void>;
+
 export function ExecuteLauncherAction(arg1:string,arg2:main.LauncherItem,arg3:string):Promise<void>;
 
 export function ExecuteLauncherItem(arg1:main.LauncherItem):Promise<void>;
+
+export function FetchAllAIModels():Promise<Array<main.AIModelOption>>;
+
+export function GetActiveOCR():Promise<main.OCRResult>;
 
 export function GetActivePopup():Promise<main.PopupPayload>;
 
@@ -28,7 +46,11 @@ export function GetAppState():Promise<main.AppState>;
 
 export function GetRuntimeStatus():Promise<main.RuntimeStatus>;
 
+export function GetUpdateStatus():Promise<main.UpdateStatus>;
+
 export function HideToTray():Promise<void>;
+
+export function LogoutDeepSeek():Promise<main.AppState>;
 
 export function MinimizeWindow():Promise<void>;
 
@@ -48,6 +70,10 @@ export function ResumeTodayFocus():Promise<main.AppState>;
 
 export function SaveBlocks(arg1:Array<main.ScheduleBlock>):Promise<main.AppState>;
 
+export function SaveDataURIImage(arg1:string):Promise<boolean>;
+
+export function SaveOCRImage():Promise<boolean>;
+
 export function SaveSettings(arg1:main.AppSettings):Promise<main.AppState>;
 
 export function ScheduleTestPopupInSeconds(arg1:number):Promise<void>;
@@ -64,6 +90,8 @@ export function SnapPillTo(arg1:string):Promise<void>;
 
 export function SnoozePopup(arg1:number):Promise<void>;
 
+export function StartDeepSeekLogin():Promise<void>;
+
 export function ToggleBlockCompleted(arg1:string,arg2:string):Promise<main.AppState>;
 
 export function ToggleLauncher():Promise<void>;
@@ -74,4 +102,8 @@ export function ToggleTimelineItem(arg1:string):Promise<main.AppState>;
 
 export function ToggleTodo(arg1:string,arg2:string):Promise<main.AppState>;
 
+export function TranslateCurrentOCR(arg1:string):Promise<main.OCRResult>;
+
 export function TriggerPreviewPopup(arg1:string):Promise<void>;
+
+export function TriggerScreenshot():Promise<void>;

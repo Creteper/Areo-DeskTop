@@ -1,48 +1,50 @@
 <div align="center">
   <img src="build/appicon.png" alt="Areo DeskTop" width="84" height="84" />
   <h1>Areo DeskTop</h1>
-  <p><strong>一个软件搞定大部分快捷工具的 Windows 桌面效率软件。</strong></p>
+  <p><strong>一个软件搞定大部分快捷工具的桌面效率软件。</strong></p>
   <p>
     <a href="https://github.com/Creteper/Areo-DeskTop/releases/latest"><img src="https://img.shields.io/github/v/release/Creteper/Areo-DeskTop?style=flat-square&color=006FEE" alt="Latest Release" /></a>
     <a href="#license"><img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6.svg?style=flat-square" alt="Windows" />
+    <img src="https://img.shields.io/badge/platform-Windows%20x64%2FARM64%20%C2%B7%20Linux%20x64-0078D6.svg?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/stack-Wails%20%C2%B7%20Go%20%C2%B7%20React%20%C2%B7%20HeroUI-18181b.svg?style=flat-square" alt="Tech Stack" />
   </p>
 </div>
 
 ---
 
-## 下载与安装
+## 下载与自动更新
 
-前往 [Releases](https://github.com/Creteper/Areo-DeskTop/releases/latest) 下载最新版本：
+前往 [Releases](https://github.com/Creteper/Areo-DeskTop/releases/latest) 获取最新版本（提供 `SHA256SUMS.txt` 校验）：
 
-- **安装版（推荐）**：`Areo-DeskTop-*-windows-amd64-installer.exe`，支持自定义安装路径（自动创建 `Areo DeskTop` 子目录），安装完成后自动打开设置界面。
-- **便携版**：`Areo-DeskTop-*-windows-amd64-portable.exe`，单文件免安装，开箱即用。
+- **Windows x64 / ARM64 安装版（推荐）**：`Areo-DeskTop-*-windows-<arch>-installer.exe`，支持自定义安装路径，安装后自动打开设置。
+- **Windows x64 / ARM64 便携版**：`Areo-DeskTop-*-windows-<arch>-portable.exe`，单文件开箱即用。
+- **Linux x64**：`Areo-DeskTop-*-linux-amd64.tar.gz`（GTK3 / WebKit2GTK 4.1）。
+- **安全自动更新**：启动自动检测 GitHub 最新版本，下载后强制比对官方 `SHA256SUMS.txt` 哈希值，校验通过自动替换重启。
 
 ---
 
 ## 核心能力
 
 ### 1. 快速启动（Quick Launcher）
-- **独立悬浮窗口**：默认 `Ctrl + Space`（支持预设与任意组合键自定义），屏幕居中偏上出现，输入结果后平滑上移。
-- **极速本地检索**：纯 Go 内存索引开始菜单、桌面应用与系统工具，支持拼音/缩写模糊匹配、MRU 使用频率排序与原生高清图标提取。
-- **更多操作菜单**：光标在最右按 `→` 逐项滑入更多菜单（支持菜单内检索、光标最左按 `←` 复原现场）：
-  - 以管理员身份运行（UAC）
-  - 打开文件所在文件夹
-  - 隐藏指定项（设置内可一键恢复）
-  - 在当前查询中置顶
-- **内置效率工具**：
-  - **快捷网页搜索**：`s ` 默认搜索（可配置引擎）以及 `b ` Bing、`g ` Google、`bd ` 百度、`bi ` Bilibili、`gh ` GitHub。
-  - **实时数学计算**：直接输入算式（如 `(12 + 8) * 5`、`sqrt(144)`），回车复制结果。
-  - **屏幕颜色吸管**：输入 `color` / `ys` / `颜色` / `yan s` 启动，自定义吸管光标 + 11×11 像素级放大镜，支持 `Tab` 切换 HEX/RGB 与方向键 1px 微调。
-  - **快捷颜色预览**：输入 `color` / `ys` + HEX / RGB / HSL（或直接输入 `#006FEE`、`rgb(...)`、`hsl(...)`）实时预览并一键复制各格式色值。
-- **外观配置**：基于 HeroUI 原生深色主题，支持选中样式、底色、圆角、宽度与最大条数实时调整。
+- **绝对置顶独立浮窗**：默认 `Ctrl + Space`（支持自定义与单键功能键），居中偏上弹出，有结果平滑上移。
+- **极速本地检索**：Go 内存索引开始菜单、桌面应用与系统工具，支持拼音/缩写模糊匹配、MRU 频率排序与高清原生图标。
+- **更多菜单（`→` / `←`）**：支持以管理员运行（UAC）、定位文件夹、隐藏与当前查询置顶，返回自动复原搜索现场。
+- **内置效率命令**：快捷网页搜索（`s / b / g / bd / bi / gh`）、实时数学计算、屏幕颜色吸管（11×11 像素放大镜）、快捷颜色预览（HEX / RGB / HSL）与屏幕截图。
 
-### 2. 定时任务与任务提醒（Focus & Reminders）
-- **全局置顶提醒**：按每日自定义时段准点弹窗提醒，支持休眠/锁屏唤醒自动补触发、延后稍候与柔和提示音。
-- **双视图日程**：支持「列表视图」与「24 小时分层时间线视图」，内置单时段子任务与每日复盘结账本。
-- **灵动迷你浮窗**：支持顶部与左右屏幕边缘磁吸停靠，鼠标移开自动收起为窄条，移入平滑展开。
-- **系统托盘与自启**：支持 Windows 开机静默自启、托盘驻留及关闭按钮行为自定义。
+### 2. 屏幕截图、标注、OCR 与实时 AI 翻译
+- **微信级截图体验**：默认 `Ctrl + Shift + A`（支持 `F1` / `PrintScreen` 等自定义），Per-Monitor DPI v2 1:1 物理像素捕获、自动识别窗口边界、自由拖拽与 11×11 像素放大镜、`Esc` 任意阶段秒退。
+- **独立图层标注**：内置矩形、椭圆、箭头、画笔与原生中文输入法文字标注，支持 3 档粗细/字号与 6 色切换；每个绘制元素均为独立图层，支持点击选中、虚线框拖拽移动、4 角缩放、实时改色与 `Ctrl+Z` 撤销。
+- **离线文字识别（OCR）**：基于 Windows 原生 `Windows.Media.Ocr` + 深色反色与 2×～3× 超采样预处理，分栏展示原图直接选字与「按图排版 / 纯文本」拖拽复制。
+- **选区原位实时 AI 翻译**：截图工具栏一键触发，OCR 识别后交由已配置 AI 模型翻译，自动采样周边背景色将译文无缝贴回原图原处，并支持一键复制/保存译图。
+
+### 3. AI 提供商管理与安全防护
+- **多提供商支持**：内置 **OpenAI、Anthropic、Gemini、DeepSeek、Ollama**，支持新增 **自定义提供商**（OpenAI / Anthropic 协议，Base URL 与可选 API Key）。
+- **DeepSeek 官方 PKCE 登录**：遵循 `deepseek-harness` 协议的浏览器授权登录（PKCE S256 + 256-bit State + 本机回环单次回调 + 严格域名锁定 + 禁用重定向）。
+- **本地加密与动态模型拉取**：所有 API Key 与账号令牌均通过 Windows DPAPI（`CryptProtectData`）绑定当前用户加密落盘，原始令牌不暴露给前端；自动聚合可用提供商模型，未配置 Key 的内置提供商自动禁用。
+
+### 4. 定时专注与任务提醒
+- **全天可控提醒**：支持全局大弹窗与 5 方位桌面 Toast 提醒、跳过当前阶段、今日休息、休眠唤醒补触发与过时自动勾选。
+- **双视图与月度活跃**：列表视图 + 24 小时分层时间线视图、每日复盘结账本、GitHub 风格月度专注热力图与磁吸灵动迷你浮窗。
 
 ---
 
@@ -50,28 +52,29 @@
 
 | 输入 | 功能 |
 | :--- | :--- |
-| `s <关键词>` | 使用已配置的默认搜索引擎搜索 |
-| `b` / `g` / `bd` / `bi` / `gh <关键词>` | Bing / Google / 百度 / Bilibili / GitHub 搜索 |
+| `截图` / `jt` / `screenshot` | 启动屏幕截图（支持自动框选、标注、OCR 与原位 AI 翻译） |
 | `color` / `ys` / `颜色` / `yan s` | 启动屏幕颜色吸管与像素放大镜 |
 | `ys #006FEE` / `color rgb(0,111,238)` | 快捷颜色预览与 HEX / RGB / HSL 互转复制 |
-| `(12 + 8) * 5` | 实时数学计算并复制到剪贴板 |
+| `s <关键词>` | 使用默认搜索引擎搜索 |
+| `b` / `g` / `bd` / `bi` / `gh <关键词>` | Bing / Google / 百度 / Bilibili / GitHub 搜索 |
+| `(12 + 8) * 5` | 实时数学计算并复制结果 |
 | `→` / `←` | 进入选中项「更多菜单」 / 返回并复原搜索现场 |
 
 ---
 
 ## 本地开发与构建
 
-环境要求：Windows 10/11、Go 1.22+、Node.js 20+、[Wails CLI v2](https://wails.io/)。
+环境要求：Windows 10/11（或 Linux GTK3 / WebKit2GTK 4.1）、Go 1.24+、Node.js 22+、[Wails CLI v2](https://wails.io/)。
 
 ```bash
-# 启动开发模式（支持前后端热重载）
+# 开发模式（前后端热重载）
 wails dev
 
-# 运行后端单元测试
-go test ./...
+# 运行单元测试
+go test -v ./...
 
-# 构建正式版安装包 / 可执行文件（输出至 build/bin/）
-wails build
+# 构建安装包与可执行文件
+wails build -nsis
 ```
 
 ---
@@ -79,4 +82,4 @@ wails build
 ## License
 
 <a id="license"></a>
-[MIT License](LICENSE) © 2026 Creteper
+[MIT License](LICENSE) © 2026 [Creteper](https://github.com/Creteper)

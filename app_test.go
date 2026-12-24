@@ -164,6 +164,14 @@ func TestLauncherSearchAndCalculator(t *testing.T) {
 		t.Fatalf("expected no fallback search when set to 'none', got %+v", noFb)
 	}
 
+	// Test Screenshot tool fuzzy triggers: 截图 / jt / screenshot / snip
+	for _, q := range []string{"截图", "jt", "screenshot", "snip"} {
+		res := eng.Search(q, 5)
+		if len(res) == 0 || res[0].ID != "tool:screenshot" {
+			t.Fatalf("expected query %q to find tool:screenshot at top, got %+v", q, res)
+		}
+	}
+
 	// Test Color Eyedropper tool fuzzy triggers: color / ys / 颜色 / yan s
 	for _, q := range []string{"color", "ys", "颜色", "yan s"} {
 		res := eng.Search(q, 5)
@@ -205,4 +213,31 @@ func TestLauncherSearchAndCalculator(t *testing.T) {
 		}
 	}
 	eng.ClearHidden()
+}
+
+func TestUpdaterSemverAndSHA256Verification(t *testing.T) {
+	if compareSemver("v0.3.0", "v0.2.0") != 1 {
+		t.Fatalf("expected v0.3.0 > v0.2.0")
+	}
+	if compareSemver("v0.2.0", "0.2.0") != 0 {
+		t.Fatalf("expected v0.2.0 == 0.2.0")
+	}
+	if compareSemver("v0.1.9", "v0.2.0") != -1 {
+		t.Fatalf("expected v0.1.9 < v0.2.0")
+	}
+
+	sums := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  Areo-DeskTop-v0.3.0-windows-amd64-portable.exe\n"
+	hash, ok := parseSHA256Sums(sums, "Areo-DeskTop-v0.3.0-windows-amd64-portable.exe")
+	if !ok || hash != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+		t.Fatalf("expected valid sha256 parse, got ok=%v hash=%q", ok, hash)
+	}
+	if !isTrustedGitHubDownloadURL("https://github.com/Creteper/Areo-DeskTop/releases/download/v0.3.0/Areo.exe") {
+		t.Fatalf("expected github.com HTTPS URL to be trusted")
+	}
+	if isTrustedGitHubDownloadURL("http://github.com/Creteper/Areo-DeskTop/releases/download/v0.3.0/Areo.exe") {
+		t.Fatalf("expected plain HTTP URL to be rejected")
+	}
+	if isTrustedGitHubDownloadURL("https://evil.example.com/Areo.exe") {
+		t.Fatalf("expected non-github host to be rejected")
+	}
 }

@@ -1,8 +1,59 @@
 export namespace main {
 	
+	export class AIModelOption {
+	    providerId: string;
+	    providerName: string;
+	    modelId: string;
+	    disabled: boolean;
+	    reason?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AIModelOption(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.providerId = source["providerId"];
+	        this.providerName = source["providerName"];
+	        this.modelId = source["modelId"];
+	        this.disabled = source["disabled"];
+	        this.reason = source["reason"];
+	    }
+	}
+	export class AIProvider {
+	    id: string;
+	    name: string;
+	    protocol: string;
+	    baseUrl: string;
+	    apiKey: string;
+	    isCustom: boolean;
+	    requiresKey: boolean;
+	    accountLoggedIn?: boolean;
+	    accountLabel?: string;
+	    accountToken?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AIProvider(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.protocol = source["protocol"];
+	        this.baseUrl = source["baseUrl"];
+	        this.apiKey = source["apiKey"];
+	        this.isCustom = source["isCustom"];
+	        this.requiresKey = source["requiresKey"];
+	        this.accountLoggedIn = source["accountLoggedIn"];
+	        this.accountLabel = source["accountLabel"];
+	        this.accountToken = source["accountToken"];
+	    }
+	}
 	export class AppSettings {
 	    startDate: string;
 	    autoStart: boolean;
+	    autoUpdate: boolean;
 	    globalPopupEnabled: boolean;
 	    reminderStyle: string;
 	    toastPosition: string;
@@ -13,6 +64,12 @@ export namespace main {
 	    closeBehavior: string;
 	    launcherEnabled: boolean;
 	    launcherHotkey: string;
+	    screenshotEnabled: boolean;
+	    screenshotHotkey: string;
+	    aiProviders: AIProvider[];
+	    translateProviderId: string;
+	    translateModel: string;
+	    translateTargetLang: string;
 	    launcherTheme: string;
 	    launcherSelectionStyle: string;
 	    launcherRadius: string;
@@ -30,6 +87,7 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.startDate = source["startDate"];
 	        this.autoStart = source["autoStart"];
+	        this.autoUpdate = source["autoUpdate"];
 	        this.globalPopupEnabled = source["globalPopupEnabled"];
 	        this.reminderStyle = source["reminderStyle"];
 	        this.toastPosition = source["toastPosition"];
@@ -40,6 +98,12 @@ export namespace main {
 	        this.closeBehavior = source["closeBehavior"];
 	        this.launcherEnabled = source["launcherEnabled"];
 	        this.launcherHotkey = source["launcherHotkey"];
+	        this.screenshotEnabled = source["screenshotEnabled"];
+	        this.screenshotHotkey = source["screenshotHotkey"];
+	        this.aiProviders = this.convertValues(source["aiProviders"], AIProvider);
+	        this.translateProviderId = source["translateProviderId"];
+	        this.translateModel = source["translateModel"];
+	        this.translateTargetLang = source["translateTargetLang"];
 	        this.launcherTheme = source["launcherTheme"];
 	        this.launcherSelectionStyle = source["launcherSelectionStyle"];
 	        this.launcherRadius = source["launcherRadius"];
@@ -49,6 +113,24 @@ export namespace main {
 	        this.launcherDefaultSearchEngine = source["launcherDefaultSearchEngine"];
 	        this.launcherFallbackSearchEngine = source["launcherFallbackSearchEngine"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class TimelineItem {
 	    id: string;
@@ -263,6 +345,123 @@ export namespace main {
 	        this.pinned = source["pinned"];
 	    }
 	}
+	export class OCRWord {
+	    text: string;
+	    x: number;
+	    y: number;
+	    width: number;
+	    height: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new OCRWord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.text = source["text"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.width = source["width"];
+	        this.height = source["height"];
+	    }
+	}
+	export class OCRLine {
+	    text: string;
+	    translatedText?: string;
+	    x: number;
+	    y: number;
+	    width: number;
+	    height: number;
+	    words: OCRWord[];
+	
+	    static createFrom(source: any = {}) {
+	        return new OCRLine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.text = source["text"];
+	        this.translatedText = source["translatedText"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.width = source["width"];
+	        this.height = source["height"];
+	        this.words = this.convertValues(source["words"], OCRWord);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class OCRResult {
+	    imageDataUri: string;
+	    imageWidth: number;
+	    imageHeight: number;
+	    language: string;
+	    fullText: string;
+	    translatedFull?: string;
+	    lines: OCRLine[];
+	    loading: boolean;
+	    translating: boolean;
+	    mode: string;
+	    targetLang?: string;
+	    error?: string;
+	    translateError?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new OCRResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.imageDataUri = source["imageDataUri"];
+	        this.imageWidth = source["imageWidth"];
+	        this.imageHeight = source["imageHeight"];
+	        this.language = source["language"];
+	        this.fullText = source["fullText"];
+	        this.translatedFull = source["translatedFull"];
+	        this.lines = this.convertValues(source["lines"], OCRLine);
+	        this.loading = source["loading"];
+	        this.translating = source["translating"];
+	        this.mode = source["mode"];
+	        this.targetLang = source["targetLang"];
+	        this.error = source["error"];
+	        this.translateError = source["translateError"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class PillState {
 	    dock: string;
 	    collapsed: boolean;
@@ -343,8 +542,10 @@ export namespace main {
 	    autoStartReg: boolean;
 	    launcherIndexCount: number;
 	    launcherHotkeyRegistered: boolean;
+	    screenshotHotkeyRegistered: boolean;
 	    executablePath: string;
 	    dataFilePath: string;
+	    appVersion: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RuntimeStatus(source);
@@ -372,8 +573,10 @@ export namespace main {
 	        this.autoStartReg = source["autoStartReg"];
 	        this.launcherIndexCount = source["launcherIndexCount"];
 	        this.launcherHotkeyRegistered = source["launcherHotkeyRegistered"];
+	        this.screenshotHotkeyRegistered = source["screenshotHotkeyRegistered"];
 	        this.executablePath = source["executablePath"];
 	        this.dataFilePath = source["dataFilePath"];
+	        this.appVersion = source["appVersion"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -396,6 +599,39 @@ export namespace main {
 	}
 	
 	
+	
+	export class UpdateStatus {
+	    state: string;
+	    currentVersion: string;
+	    latestVersion?: string;
+	    releaseUrl?: string;
+	    releaseNotes?: string;
+	    assetName?: string;
+	    assetUrl?: string;
+	    checksumUrl?: string;
+	    progress: number;
+	    verifiedSha256?: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.releaseUrl = source["releaseUrl"];
+	        this.releaseNotes = source["releaseNotes"];
+	        this.assetName = source["assetName"];
+	        this.assetUrl = source["assetUrl"];
+	        this.checksumUrl = source["checksumUrl"];
+	        this.progress = source["progress"];
+	        this.verifiedSha256 = source["verifiedSha256"];
+	        this.error = source["error"];
+	    }
+	}
 
 }
 

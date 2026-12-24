@@ -166,6 +166,11 @@ func (b *LauncherBridge) Start(hotkeySpec string) error {
 		w.WriteHeader(http.StatusOK)
 	})
 
+	mux.HandleFunc("/trigger-screenshot", func(w http.ResponseWriter, r *http.Request) {
+		go b.app.TriggerScreenshot()
+		w.WriteHeader(http.StatusOK)
+	})
+
 	mux.HandleFunc("/record-launch", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			ID string `json:"id"`
@@ -619,7 +624,8 @@ func (a *App) showStandaloneLauncher() {
 		cfg = launcherConfigFromSettings(a.ensureStore().Snapshot().Settings)
 	}
 
-	// 1. Ensure WS_EX_TOOLWINDOW & invisibly center window on active cursor monitor
+	// 1. Ensure WS_EX_TOOLWINDOW & topmost z-order, and invisibly center window on active cursor monitor
+	wailsRuntime.WindowSetAlwaysOnTop(a.ctx, true)
 	ApplyToolWindowStyle(launcherWindowTitle)
 	tx, ty, tw, th := a.standaloneLauncherRect()
 	PositionWindowHidden(launcherWindowTitle, tx, ty, tw, th)
@@ -639,8 +645,9 @@ func (a *App) showStandaloneLauncher() {
 		return
 	}
 
-	// 3. Single atomic Win32 reveal + focus, then trigger GPU fade/scale-in (zero post-animation flash)
+	// 3. Single atomic Win32 reveal + focus + topmost re-assertion, then trigger GPU fade/scale-in
 	ShowAndFocusWindow(launcherWindowTitle)
+	EnsureWindowTopmost(launcherWindowTitle)
 	wailsRuntime.EventsEmit(a.ctx, "areo:launcher-animate", time.Now().UnixNano())
 }
 
@@ -685,6 +692,8 @@ func (a *App) launcherFocusWatcherLoop() {
 				a.mu.Unlock()
 				continue
 			}
+			// Keep Quick Launcher strictly topmost over all desktop windows while visible
+			EnsureWindowTopmost(launcherWindowTitle)
 			if !IsAppForeground(launcherWindowTitle) {
 				a.hideStandaloneLauncher()
 			}

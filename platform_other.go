@@ -113,6 +113,8 @@ func PositionWindowHidden(_ string, _, _, _, _ int) {}
 
 func ShowAndFocusWindow(_ string) {}
 
+func EnsureWindowTopmost(_ string) {}
+
 func ApplyToolWindowStyle(_ string) {}
 
 func WatchParentProcessExit(parentPID int, onExit func()) {
@@ -168,22 +170,46 @@ func ResolveFileLocationForExplorer(actionPath string) string { return actionPat
 
 func StartScreenColorPicker() {}
 
+func StartScreenScreenshot() {}
+
+func StartScreenScreenshotWithCallbacks(_ func([]byte, int, int, string), _ func([]byte, int, int) ([]OCRLine, string)) {
+}
+
+func RunWindowsOCR(_ []byte, imgW, imgH int) OCRResult {
+	return OCRResult{ImageWidth: imgW, ImageHeight: imgH, Error: "当前平台暂不支持本地 OCR"}
+}
+
+func copyPNGBytesToClipboard(_ []byte) bool { return false }
+
+func savePNGBytesWithDialog(_ []byte) bool { return false }
+
+func encryptLocalSecret(plain string) string { return plain }
+
+func decryptLocalSecret(stored string) string { return stored }
+
 func setWindowsClipboardText(_ string) bool { return false }
 
 type TrayCallbacks struct {
-	OnOpenDashboard  func()
-	OnOpenPill       func()
-	OnToggleLauncher func()
-	OnPreviewPopup   func()
-	OnQuit           func()
+	OnOpenDashboard     func()
+	OnOpenPill          func()
+	OnToggleLauncher    func()
+	OnTriggerScreenshot func()
+	OnPreviewPopup      func()
+	OnQuit              func()
 }
 
 type TrayManager struct{}
 
-func StartTray(_ TrayCallbacks, _ bool, _ string) *TrayManager { return &TrayManager{} }
+func StartTray(_ TrayCallbacks, _ bool, _ string, _ bool, _ string) *TrayManager {
+	return &TrayManager{}
+}
 
 func (t *TrayManager) UpdateHotkey(_ bool, _ string) {}
 
 func (t *TrayManager) IsHotkeyRegistered() bool { return false }
+
+func (t *TrayManager) UpdateScreenshotHotkey(_ bool, _ string) {}
+
+func (t *TrayManager) IsScreenshotHotkeyRegistered() bool { return false }
 
 func (t *TrayManager) Stop() {}

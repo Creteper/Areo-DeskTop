@@ -12,6 +12,22 @@ func TestWindowsSpecificLauncherFeatures(t *testing.T) {
 	if mods, vk := parseLauncherHotkey("Ctrl+Shift+F5"); mods != (modControl|modShift|modNoRepeat) || vk != 0x74 {
 		t.Fatalf("expected Ctrl+Shift+F5 -> mods=%x vk=0x74, got mods=%x vk=%x", modControl|modShift|modNoRepeat, mods, vk)
 	}
+	if mods, vk := parseLauncherHotkey("Alt+A"); mods != (modAlt|modNoRepeat) || vk != uint32('A') {
+		t.Fatalf("expected Alt+A -> mods=%x vk=%x, got mods=%x vk=%x", modAlt|modNoRepeat, uint32('A'), mods, vk)
+	}
+	if mods, vk := parseLauncherHotkey("F1"); mods != modNoRepeat || vk != 0x70 {
+		t.Fatalf("expected standalone F1 -> mods=%x vk=0x70, got mods=%x vk=%x", modNoRepeat, mods, vk)
+	}
+
+	// Test Windows DPAPI round-trip secret encryption for AI API keys
+	const sampleKey = "sk-areo-dpapi-test-123456"
+	enc := encryptLocalSecret(sampleKey)
+	if enc == sampleKey || len(enc) <= len(dpapiSecretPrefix) {
+		t.Fatalf("expected DPAPI encrypted secret to differ from plaintext, got %q", enc)
+	}
+	if dec := decryptLocalSecret(enc); dec != sampleKey {
+		t.Fatalf("expected DPAPI decrypt to recover %q, got %q", sampleKey, dec)
+	}
 
 	// Test custom Win32 eyedropper cursor creation
 	if hCur := createEyedropperCursor(); hCur == 0 {

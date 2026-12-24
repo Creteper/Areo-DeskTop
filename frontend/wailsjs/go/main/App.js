@@ -14,8 +14,32 @@ export function AddTodo(arg1, arg2, arg3) {
   return window['go']['main']['App']['AddTodo'](arg1, arg2, arg3);
 }
 
+export function CancelDeepSeekLogin() {
+  return window['go']['main']['App']['CancelDeepSeekLogin']();
+}
+
+export function CheckForUpdate() {
+  return window['go']['main']['App']['CheckForUpdate']();
+}
+
 export function CloseLauncher() {
   return window['go']['main']['App']['CloseLauncher']();
+}
+
+export function CloseOCRView() {
+  return window['go']['main']['App']['CloseOCRView']();
+}
+
+export function CopyDataURIImage(arg1) {
+  return window['go']['main']['App']['CopyDataURIImage'](arg1);
+}
+
+export function CopyOCRImage() {
+  return window['go']['main']['App']['CopyOCRImage']();
+}
+
+export function CopyTextToClipboard(arg1) {
+  return window['go']['main']['App']['CopyTextToClipboard'](arg1);
 }
 
 export function DeleteReviewItem(arg1, arg2) {
@@ -34,12 +58,24 @@ export function DismissPopup(arg1) {
   return window['go']['main']['App']['DismissPopup'](arg1);
 }
 
+export function DownloadAndInstallUpdate() {
+  return window['go']['main']['App']['DownloadAndInstallUpdate']();
+}
+
 export function ExecuteLauncherAction(arg1, arg2, arg3) {
   return window['go']['main']['App']['ExecuteLauncherAction'](arg1, arg2, arg3);
 }
 
 export function ExecuteLauncherItem(arg1) {
   return window['go']['main']['App']['ExecuteLauncherItem'](arg1);
+}
+
+export function FetchAllAIModels() {
+  return window['go']['main']['App']['FetchAllAIModels']();
+}
+
+export function GetActiveOCR() {
+  return window['go']['main']['App']['GetActiveOCR']();
 }
 
 export function GetActivePopup() {
@@ -54,8 +90,16 @@ export function GetRuntimeStatus() {
   return window['go']['main']['App']['GetRuntimeStatus']();
 }
 
+export function GetUpdateStatus() {
+  return window['go']['main']['App']['GetUpdateStatus']();
+}
+
 export function HideToTray() {
   return window['go']['main']['App']['HideToTray']();
+}
+
+export function LogoutDeepSeek() {
+  return window['go']['main']['App']['LogoutDeepSeek']();
 }
 
 export function MinimizeWindow() {
@@ -94,6 +138,14 @@ export function SaveBlocks(arg1) {
   return window['go']['main']['App']['SaveBlocks'](arg1);
 }
 
+export function SaveDataURIImage(arg1) {
+  return window['go']['main']['App']['SaveDataURIImage'](arg1);
+}
+
+export function SaveOCRImage() {
+  return window['go']['main']['App']['SaveOCRImage']();
+}
+
 export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
 }
@@ -126,6 +178,10 @@ export function SnoozePopup(arg1) {
   return window['go']['main']['App']['SnoozePopup'](arg1);
 }
 
+export function StartDeepSeekLogin() {
+  return window['go']['main']['App']['StartDeepSeekLogin']();
+}
+
 export function ToggleBlockCompleted(arg1, arg2) {
   return window['go']['main']['App']['ToggleBlockCompleted'](arg1, arg2);
 }
@@ -146,6 +202,14 @@ export function ToggleTodo(arg1, arg2) {
   return window['go']['main']['App']['ToggleTodo'](arg1, arg2);
 }
 
+export function TranslateCurrentOCR(arg1) {
+  return window['go']['main']['App']['TranslateCurrentOCR'](arg1);
+}
+
 export function TriggerPreviewPopup(arg1) {
   return window['go']['main']['App']['TriggerPreviewPopup'](arg1);
+}
+
+export function TriggerScreenshot() {
+  return window['go']['main']['App']['TriggerScreenshot']();
 }

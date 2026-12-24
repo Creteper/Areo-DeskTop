@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"math"
 	"net/http"
@@ -24,6 +25,7 @@ type App struct {
 	tray                *TrayManager
 	launcher            *LauncherEngine
 	launcherBridge      *LauncherBridge
+	deepseekOAuth       *DeepSeekOAuthManager
 	startedInBackground bool
 	openSettingsOnStart bool
 
@@ -37,13 +39,17 @@ type App struct {
 	launcherControlSrv  *http.Server
 
 	mu               sync.Mutex
-	windowMode       string // "dashboard" | "popup" | "pill" | "launcher"
+	windowMode       string // "dashboard" | "popup" | "pill" | "launcher" | "ocr"
 	launcherOpenedAt time.Time
 	pillDock         string // "top-center" | "top-left" | "top-right" | "left" | "right"
 	pillCollapsed    bool
 	pillAnchorY      int // remembered physical Y for left/right edge docks
 	pillLastHover    time.Time
 	activePopup      *PopupPayload
+	activeOCR        *OCRResult
+	activeOCRPNG     []byte
+	updateStatus     UpdateStatus
+	updatingNow      bool
 	triggeredToday   map[string]bool
 	snoozeTimer      *time.Timer
 	testTimer        *time.Timer
@@ -54,6 +60,7 @@ type App struct {
 func NewApp(startedInBackground bool) *App {
 	return &App{
 		startedInBackground: startedInBackground,
+		deepseekOAuth:       &DeepSeekOAuthManager{},
 		windowMode:          "dashboard",
 		pillDock:            "top-center",
 		pillCollapsed:       false,
@@ -156,7 +163,7 @@ func (a *App) startup(ctx context.Context) {
 		_ = SetAutoStart(true)
 	}
 
-	// Start Windows System Tray + Global Hotkey (Ctrl+Space default)
+	// Start Windows System Tray + Global Hotkeys (Launcher & Screenshot)
 	a.tray = StartTray(TrayCallbacks{
 		OnOpenDashboard: func() {
 			a.SetWindowMode("dashboard")
@@ -167,13 +174,16 @@ func (a *App) startup(ctx context.Context) {
 		OnToggleLauncher: func() {
 			a.ToggleLauncher()
 		},
+		OnTriggerScreenshot: func() {
+			a.TriggerScreenshot()
+		},
 		OnPreviewPopup: func() {
 			a.TriggerPreviewPopup("")
 		},
 		OnQuit: func() {
 			a.QuitApp()
 		},
-	}, state.Settings.LauncherEnabled, state.Settings.LauncherHotkey)
+	}, state.Settings.LauncherEnabled, state.Settings.LauncherHotkey, state.Settings.ScreenshotEnabled, state.Settings.ScreenshotHotkey)
 
 	// Start background scheduler loop (ticks every 1 second using wall-clock time)
 	go a.schedulerLoop()
@@ -197,6 +207,17 @@ func (a *App) startup(ctx context.Context) {
 		time.Sleep(1200 * time.Millisecond)
 		a.evaluateSchedule(time.Now())
 	}()
+
+	// Automatic GitHub Release update check on startup (auto-downloads & SHA-256 verifies if enabled on installed binaries)
+	if state.Settings.AutoUpdate {
+		go func() {
+			time.Sleep(3500 * time.Millisecond)
+			st := a.CheckForUpdate()
+			if st.State == "available" && !isTempBinary {
+				_ = a.DownloadAndInstallUpdate()
+			}
+		}()
+	}
 }
 
 // onSystemResume is called by Wails when Windows wakes up from sleep/standby.
@@ -1043,10 +1064,12 @@ func (a *App) GetRuntimeStatus() RuntimeStatus {
 		PillState:                pillState,
 		ActivePopup:              popupCopy,
 		AutoStartReg:             IsAutoStartEnabled(),
-		LauncherIndexCount:       a.getLauncherIndexCount(),
-		LauncherHotkeyRegistered: a.tray.IsHotkeyRegistered(),
-		ExecutablePath:           getExecutablePath(),
-		DataFilePath:             a.ensureStore().FilePath(),
+		LauncherIndexCount:         a.getLauncherIndexCount(),
+		LauncherHotkeyRegistered:   a.tray.IsHotkeyRegistered(),
+		ScreenshotHotkeyRegistered: a.tray.IsScreenshotHotkeyRegistered(),
+		ExecutablePath:             getExecutablePath(),
+		DataFilePath:               a.ensureStore().FilePath(),
+		AppVersion:                 appVersion,
 	}
 }
 
@@ -1059,11 +1082,26 @@ func (a *App) SaveSettings(settings AppSettings) (AppState, error) {
 	}
 	if a.tray != nil {
 		a.tray.UpdateHotkey(settings.LauncherEnabled, settings.LauncherHotkey)
+		a.tray.UpdateScreenshotHotkey(settings.ScreenshotEnabled, settings.ScreenshotHotkey)
 	}
 	if a.launcherBridge != nil {
 		go a.launcherBridge.SyncConfig(settings)
 	}
 	return a.ensureStore().Update(func(state *AppState) error {
+		// Preserve server-only AccountToken/AccountLoggedIn/AccountLabel (scrubbed in frontend snapshots)
+		prevTokens := make(map[string]AIProvider, len(state.Settings.AIProviders))
+		for _, p := range state.Settings.AIProviders {
+			prevTokens[p.ID] = p
+		}
+		for i := range settings.AIProviders {
+			if prev, ok := prevTokens[settings.AIProviders[i].ID]; ok {
+				settings.AIProviders[i].AccountToken = prev.AccountToken
+				settings.AIProviders[i].AccountLoggedIn = prev.AccountToken != ""
+				if settings.AIProviders[i].AccountLabel == "" {
+					settings.AIProviders[i].AccountLabel = prev.AccountLabel
+				}
+			}
+		}
 		state.Settings = settings
 		return nil
 	})
@@ -1600,6 +1638,333 @@ func (a *App) ToggleLauncher() {
 	}
 }
 
+// TriggerScreenshot launches the native WeChat-style screen capture overlay with OCR & inline AI Translate.
+func (a *App) TriggerScreenshot() {
+	go StartScreenScreenshotWithCallbacks(
+		func(pngBytes []byte, w, h int, mode string) {
+			a.handleScreenshotOCR(pngBytes, w, h, mode)
+		},
+		func(pngBytes []byte, w, h int) ([]OCRLine, string) {
+			return a.runInlineScreenshotTranslate(pngBytes, w, h)
+		},
+	)
+}
+
+func (a *App) runInlineScreenshotTranslate(pngBytes []byte, imgW, imgH int) ([]OCRLine, string) {
+	ocrRes := RunWindowsOCR(pngBytes, imgW, imgH)
+	if ocrRes.Error != "" {
+		return nil, ocrRes.Error
+	}
+	if len(ocrRes.Lines) == 0 {
+		return nil, "未检测到可翻译文字"
+	}
+	settings := a.ensureStore().Snapshot().Settings
+	prov, ok := a.findTranslateProvider(settings)
+	if !ok || strings.TrimSpace(settings.TranslateModel) == "" {
+		return nil, "请先在设置中选择翻译模型"
+	}
+	targetLang := settings.TranslateTargetLang
+	if targetLang == "" {
+		targetLang = "简体中文"
+	}
+	translated, err := TranslateOCRLines(prov, settings.TranslateModel, targetLang, ocrRes.Lines)
+	if err != nil {
+		return nil, err.Error()
+	}
+	for i := range ocrRes.Lines {
+		if i < len(translated) {
+			ocrRes.Lines[i].TranslatedText = translated[i]
+		}
+	}
+	return ocrRes.Lines, ""
+}
+
+func (a *App) FetchAllAIModels() []AIModelOption {
+	state := a.ensureStore().Snapshot()
+	// Inject server-side decrypted DeepSeek account token strictly in Go memory
+	for i := range state.Settings.AIProviders {
+		if tok := a.ensureStore().GetProviderAccountToken(state.Settings.AIProviders[i].ID); tok != "" {
+			state.Settings.AIProviders[i].AccountToken = tok
+			state.Settings.AIProviders[i].AccountLoggedIn = true
+		}
+	}
+	return FetchAllAIModels(state.Settings.AIProviders)
+}
+
+func (a *App) StartDeepSeekLogin() error {
+	if a.deepseekOAuth == nil {
+		a.deepseekOAuth = &DeepSeekOAuthManager{}
+	}
+	return a.deepseekOAuth.StartLogin(
+		"",
+		func(ev DeepSeekAuthEvent) {
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "areo:deepseek-auth", ev)
+			}
+		},
+		func(token string, label string) {
+			updated, err := a.ensureStore().Update(func(state *AppState) error {
+				state.Settings.AIProviders = mergeDefaultAIProviders(state.Settings.AIProviders)
+				for i := range state.Settings.AIProviders {
+					if state.Settings.AIProviders[i].ID == "deepseek" {
+						state.Settings.AIProviders[i].AccountToken = token
+						state.Settings.AIProviders[i].AccountLoggedIn = true
+						state.Settings.AIProviders[i].AccountLabel = label
+						break
+					}
+				}
+				return nil
+			})
+			if err == nil && a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "areo:state-updated", updated)
+			}
+		},
+	)
+}
+
+func (a *App) CancelDeepSeekLogin() {
+	if a.deepseekOAuth != nil {
+		a.deepseekOAuth.Cancel()
+	}
+}
+
+func (a *App) LogoutDeepSeek() (AppState, error) {
+	if a.deepseekOAuth != nil {
+		a.deepseekOAuth.Cancel()
+	}
+	oldToken := a.ensureStore().GetProviderAccountToken("deepseek")
+	updated, err := a.ensureStore().Update(func(state *AppState) error {
+		for i := range state.Settings.AIProviders {
+			if state.Settings.AIProviders[i].ID == "deepseek" {
+				state.Settings.AIProviders[i].AccountToken = ""
+				state.Settings.AIProviders[i].AccountLoggedIn = false
+				state.Settings.AIProviders[i].AccountLabel = ""
+				break
+			}
+		}
+		return nil
+	})
+	if oldToken != "" {
+		RevokeDeepSeekToken(oldToken)
+	}
+	if err == nil && a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:state-updated", updated)
+	}
+	return updated, err
+}
+
+func (a *App) findTranslateProvider(settings AppSettings) (AIProvider, bool) {
+	for _, p := range settings.AIProviders {
+		if p.ID == settings.TranslateProviderID {
+			p.AccountToken = a.ensureStore().GetProviderAccountToken(p.ID)
+			p.AccountLoggedIn = p.AccountToken != ""
+			return p, true
+		}
+	}
+	return AIProvider{}, false
+}
+
+func (a *App) handleScreenshotOCR(pngBytes []byte, imgW, imgH int, mode string) {
+	if len(pngBytes) == 0 {
+		return
+	}
+	if mode != "translate" {
+		mode = "ocr"
+	}
+	settings := a.ensureStore().Snapshot().Settings
+	targetLang := settings.TranslateTargetLang
+	if targetLang == "" {
+		targetLang = "简体中文"
+	}
+
+	preview := &OCRResult{
+		ImageDataURI: "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes),
+		ImageWidth:   imgW,
+		ImageHeight:  imgH,
+		Lines:        []OCRLine{},
+		Loading:      true,
+		Translating:  mode == "translate",
+		Mode:         mode,
+		TargetLang:   targetLang,
+	}
+
+	a.mu.Lock()
+	a.activeOCR = preview
+	a.activeOCRPNG = pngBytes
+	a.windowMode = "ocr"
+	a.mu.Unlock()
+
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", *preview)
+		wailsRuntime.EventsEmit(a.ctx, "areo:mode", "ocr")
+		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, false)
+		wailsRuntime.WindowSetMinSize(a.ctx, 760, 480)
+		wailsRuntime.WindowShow(a.ctx)
+		wailsRuntime.WindowUnminimise(a.ctx)
+		tx, ty, tw, th := a.centeredWindowRect(1020, 640)
+		go func() {
+			time.Sleep(35 * time.Millisecond)
+			AnimateWindowRect(appWindowTitle, tx, ty, tw, th, false, 0)
+			BringWindowToFront(appWindowTitle, false)
+		}()
+	}
+
+	// Run offline native Windows OCR asynchronously and optionally pipe to AI translation
+	go func() {
+		res := RunWindowsOCR(pngBytes, imgW, imgH)
+		res.Loading = false
+		res.Mode = mode
+		res.TargetLang = targetLang
+		if mode == "translate" && res.Error == "" && len(res.Lines) > 0 {
+			res.Translating = true
+		}
+		a.mu.Lock()
+		a.activeOCR = &res
+		a.mu.Unlock()
+		if a.ctx != nil {
+			wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", res)
+		}
+
+		if mode == "translate" && res.Error == "" && len(res.Lines) > 0 {
+			a.runTranslationOnActiveOCR(targetLang)
+		}
+	}()
+}
+
+func (a *App) runTranslationOnActiveOCR(targetLang string) OCRResult {
+	a.mu.Lock()
+	if a.activeOCR == nil {
+		a.mu.Unlock()
+		return OCRResult{}
+	}
+	cur := *a.activeOCR
+	cur.Lines = append([]OCRLine(nil), a.activeOCR.Lines...)
+	a.mu.Unlock()
+
+	settings := a.ensureStore().Snapshot().Settings
+	if targetLang == "" {
+		targetLang = settings.TranslateTargetLang
+	}
+	if targetLang == "" {
+		targetLang = "简体中文"
+	}
+
+	cur.Mode = "translate"
+	cur.TargetLang = targetLang
+	cur.Translating = true
+	cur.TranslateError = ""
+	a.mu.Lock()
+	a.activeOCR = &cur
+	a.mu.Unlock()
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", cur)
+	}
+
+	prov, ok := a.findTranslateProvider(settings)
+	if !ok || strings.TrimSpace(settings.TranslateModel) == "" {
+		cur.Translating = false
+		cur.TranslateError = "请先在「屏幕截图」设置中选择翻译模型"
+		a.mu.Lock()
+		a.activeOCR = &cur
+		a.mu.Unlock()
+		if a.ctx != nil {
+			wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", cur)
+		}
+		return cur
+	}
+
+	translated, err := TranslateOCRLines(prov, settings.TranslateModel, targetLang, cur.Lines)
+	cur.Translating = false
+	if err != nil {
+		cur.TranslateError = err.Error()
+	} else {
+		var joined []string
+		for i := range cur.Lines {
+			if i < len(translated) {
+				cur.Lines[i].TranslatedText = translated[i]
+				if strings.TrimSpace(translated[i]) != "" {
+					joined = append(joined, translated[i])
+				}
+			}
+		}
+		cur.TranslatedFull = strings.Join(joined, "\n")
+	}
+
+	a.mu.Lock()
+	a.activeOCR = &cur
+	a.mu.Unlock()
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:ocr-result", cur)
+	}
+	return cur
+}
+
+func (a *App) TranslateCurrentOCR(targetLang string) OCRResult {
+	return a.runTranslationOnActiveOCR(targetLang)
+}
+
+func decodePNGDataURI(dataURI string) []byte {
+	idx := strings.Index(dataURI, ",")
+	if idx < 0 {
+		return nil
+	}
+	b, err := base64.StdEncoding.DecodeString(dataURI[idx+1:])
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func (a *App) CopyDataURIImage(dataURI string) bool {
+	return copyPNGBytesToClipboard(decodePNGDataURI(dataURI))
+}
+
+func (a *App) SaveDataURIImage(dataURI string) bool {
+	return savePNGBytesWithDialog(decodePNGDataURI(dataURI))
+}
+
+func (a *App) GetActiveOCR() *OCRResult {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.activeOCR == nil {
+		return nil
+	}
+	cp := *a.activeOCR
+	return &cp
+}
+
+func (a *App) CloseOCRView() {
+	a.mu.Lock()
+	a.activeOCR = nil
+	a.activeOCRPNG = nil
+	a.mu.Unlock()
+	a.SetWindowMode("dashboard")
+}
+
+func (a *App) CopyTextToClipboard(text string) bool {
+	if setWindowsClipboardText(text) {
+		return true
+	}
+	if a.ctx != nil {
+		return wailsRuntime.ClipboardSetText(a.ctx, text) == nil
+	}
+	return false
+}
+
+func (a *App) CopyOCRImage() bool {
+	a.mu.Lock()
+	pngBytes := a.activeOCRPNG
+	a.mu.Unlock()
+	return copyPNGBytesToClipboard(pngBytes)
+}
+
+func (a *App) SaveOCRImage() bool {
+	a.mu.Lock()
+	pngBytes := a.activeOCRPNG
+	a.mu.Unlock()
+	return savePNGBytesWithDialog(pngBytes)
+}
+
 func (a *App) OpenLauncher() {
 	if a.isLauncherProcess {
 		a.showStandaloneLauncher()
@@ -1654,6 +2019,20 @@ func (a *App) ExecuteLauncherItem(item LauncherItem) error {
 		} else {
 			a.recordLauncherUsage(item.ID)
 		}
+	}
+
+	// Built-in WeChat-style Screenshot Tool (auto window detect + drag magnifier + OCR)
+	if item.Action == "tool:screenshot" {
+		go func() {
+			// Wait briefly so the hidden Launcher window is 100% gone before capturing the screen
+			time.Sleep(45 * time.Millisecond)
+			if a.isLauncherProcess {
+				a.postToParent("/trigger-screenshot", map[string]string{})
+			} else {
+				a.TriggerScreenshot()
+			}
+		}()
+		return nil
 	}
 
 	// Built-in Color Eyedropper Tool (screen pixel magnifier + pipette cursor)
@@ -1814,7 +2193,7 @@ func (a *App) SetWindowMode(mode string) {
 		}
 	default:
 		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, false)
-		wailsRuntime.WindowSetMinSize(a.ctx, 900, 620)
+		wailsRuntime.WindowSetMinSize(a.ctx, 960, 640)
 		tx, ty, tw, th := a.centeredWindowRect(1120, 720)
 		if wasVisible {
 			wailsRuntime.WindowUnminimise(a.ctx)
@@ -1846,6 +2225,97 @@ func (a *App) MinimizeWindow() {
 	if a.ctx != nil {
 		wailsRuntime.WindowMinimise(a.ctx)
 	}
+}
+
+func (a *App) GetUpdateStatus() UpdateStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.updateStatus.CurrentVersion == "" {
+		a.updateStatus.CurrentVersion = appVersion
+		a.updateStatus.State = "idle"
+	}
+	return a.updateStatus
+}
+
+func (a *App) setUpdateStatus(st UpdateStatus) {
+	a.mu.Lock()
+	a.updateStatus = st
+	a.mu.Unlock()
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:update-status", st)
+	}
+}
+
+func (a *App) CheckForUpdate() UpdateStatus {
+	a.setUpdateStatus(UpdateStatus{State: "checking", CurrentVersion: appVersion})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	st, _ := checkLatestGitHubRelease(ctx)
+	a.setUpdateStatus(st)
+	return st
+}
+
+func (a *App) DownloadAndInstallUpdate() error {
+	a.mu.Lock()
+	if a.updatingNow {
+		a.mu.Unlock()
+		return nil
+	}
+	cur := a.updateStatus
+	a.updatingNow = true
+	a.mu.Unlock()
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.updatingNow = false
+			a.mu.Unlock()
+		}()
+
+		if cur.State != "available" || cur.AssetURL == "" {
+			checked := a.CheckForUpdate()
+			if checked.State != "available" {
+				return
+			}
+			cur = checked
+		}
+
+		cur.State = "downloading"
+		cur.Progress = 0
+		cur.Error = ""
+		a.setUpdateStatus(cur)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+
+		localPath, verifiedHash, err := downloadAndVerifyAsset(ctx, cur, func(pct int) {
+			cur.State = "downloading"
+			cur.Progress = pct
+			a.setUpdateStatus(cur)
+		})
+		if err != nil {
+			cur.State = "error"
+			cur.Error = err.Error()
+			a.setUpdateStatus(cur)
+			return
+		}
+
+		cur.State = "installing"
+		cur.Progress = 100
+		cur.VerifiedSHA256 = verifiedHash
+		a.setUpdateStatus(cur)
+
+		if err := applyVerifiedUpdate(localPath); err != nil {
+			cur.State = "error"
+			cur.Error = fmt.Sprintf("启动更新失败: %v", err)
+			a.setUpdateStatus(cur)
+			return
+		}
+
+		time.Sleep(400 * time.Millisecond)
+		a.QuitApp()
+	}()
+	return nil
 }
 
 func (a *App) QuitApp() {

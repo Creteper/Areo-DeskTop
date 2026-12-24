@@ -84,10 +84,84 @@ func DefaultBlocks() []ScheduleBlock {
 	}
 }
 
+func DefaultAIProviders() []AIProvider {
+	return []AIProvider{
+		{
+			ID:          "openai",
+			Name:        "OpenAI",
+			Protocol:    "openai",
+			BaseURL:     "https://api.openai.com/v1",
+			RequiresKey: true,
+		},
+		{
+			ID:          "anthropic",
+			Name:        "Anthropic",
+			Protocol:    "anthropic",
+			BaseURL:     "https://api.anthropic.com",
+			RequiresKey: true,
+		},
+		{
+			ID:          "gemini",
+			Name:        "Gemini",
+			Protocol:    "gemini",
+			BaseURL:     "https://generativelanguage.googleapis.com/v1beta",
+			RequiresKey: true,
+		},
+		{
+			ID:          "deepseek",
+			Name:        "DeepSeek",
+			Protocol:    "openai",
+			BaseURL:     "https://api.deepseek.com/v1",
+			RequiresKey: true,
+		},
+		{
+			ID:          "ollama",
+			Name:        "Ollama",
+			Protocol:    "ollama",
+			BaseURL:     "http://localhost:11434",
+			RequiresKey: false,
+		},
+	}
+}
+
+func mergeDefaultAIProviders(existing []AIProvider) []AIProvider {
+	defaults := DefaultAIProviders()
+	byID := make(map[string]AIProvider, len(existing))
+	var customs []AIProvider
+	for _, p := range existing {
+		if p.IsCustom {
+			if p.Protocol != "anthropic" {
+				p.Protocol = "openai"
+			}
+			customs = append(customs, p)
+		} else {
+			byID[p.ID] = p
+		}
+	}
+	out := make([]AIProvider, 0, len(defaults)+len(customs))
+	for _, d := range defaults {
+		if cur, ok := byID[d.ID]; ok {
+			cur.Name = d.Name
+			cur.Protocol = d.Protocol
+			cur.RequiresKey = d.RequiresKey
+			cur.IsCustom = false
+			if cur.BaseURL == "" {
+				cur.BaseURL = d.BaseURL
+			}
+			out = append(out, cur)
+		} else {
+			out = append(out, d)
+		}
+	}
+	out = append(out, customs...)
+	return out
+}
+
 func DefaultSettings() AppSettings {
 	return AppSettings{
 		StartDate:             "2026-12-14", // 下周一
 		AutoStart:             true,
+		AutoUpdate:            true,
 		GlobalPopupEnabled:           true,
 		ReminderStyle:                "modal",
 		ToastPosition:                "top-center",
@@ -96,8 +170,12 @@ func DefaultSettings() AppSettings {
 		WorkdaysOnly:          false,
 		MinimizeToTrayOnClose: true,
 		CloseBehavior:         "ask",
-		LauncherEnabled:        true,
-		LauncherHotkey:         "Ctrl+Space",
+		LauncherEnabled:              true,
+		LauncherHotkey:               "Ctrl+Space",
+		ScreenshotEnabled:            true,
+		ScreenshotHotkey:             "Ctrl+Shift+A",
+		AIProviders:                  DefaultAIProviders(),
+		TranslateTargetLang:          "简体中文",
 		LauncherTheme:          "heroui-default",
 		LauncherSelectionStyle: "accent-fill",
 		LauncherRadius:         "full",
@@ -188,6 +266,19 @@ func (s *Store) load() error {
 		loaded.Settings.LauncherHotkey = "Ctrl+Space"
 		loaded.Settings.LauncherEnabled = true
 	}
+	if loaded.Settings.ScreenshotHotkey == "" {
+		loaded.Settings.ScreenshotHotkey = "Ctrl+Shift+A"
+		loaded.Settings.ScreenshotEnabled = true
+	}
+	loaded.Settings.AIProviders = mergeDefaultAIProviders(loaded.Settings.AIProviders)
+	for i := range loaded.Settings.AIProviders {
+		loaded.Settings.AIProviders[i].APIKey = decryptLocalSecret(loaded.Settings.AIProviders[i].APIKey)
+		loaded.Settings.AIProviders[i].AccountToken = decryptLocalSecret(loaded.Settings.AIProviders[i].AccountToken)
+		loaded.Settings.AIProviders[i].AccountLoggedIn = loaded.Settings.AIProviders[i].AccountToken != ""
+	}
+	if loaded.Settings.TranslateTargetLang == "" {
+		loaded.Settings.TranslateTargetLang = "简体中文"
+	}
 	if loaded.Settings.LauncherTheme == "" {
 		loaded.Settings.LauncherTheme = "heroui-default"
 		loaded.Settings.LauncherShowSubtitle = true
@@ -230,12 +321,27 @@ func (s *Store) load() error {
 }
 
 func (s *Store) saveLocked() error {
-	data, err := json.MarshalIndent(s.state, "", "  ")
+	// Never persist plaintext AI API keys to disk: encrypt with Windows DPAPI before marshaling.
+	diskState := s.state
+	if len(s.state.Settings.AIProviders) > 0 {
+		encProviders := make([]AIProvider, len(s.state.Settings.AIProviders))
+		copy(encProviders, s.state.Settings.AIProviders)
+		for i := range encProviders {
+			if encProviders[i].APIKey != "" {
+				encProviders[i].APIKey = encryptLocalSecret(encProviders[i].APIKey)
+			}
+			if encProviders[i].AccountToken != "" {
+				encProviders[i].AccountToken = encryptLocalSecret(encProviders[i].AccountToken)
+			}
+		}
+		diskState.Settings.AIProviders = encProviders
+	}
+	data, err := json.MarshalIndent(diskState, "", "  ")
 	if err != nil {
 		return err
 	}
 	tmpPath := s.filePath + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmpPath, s.filePath)
@@ -285,11 +391,27 @@ func (s *Store) Snapshot() AppState {
 	today := time.Now().Format("2006-01-02")
 	s.ensureLogLocked(today)
 
-	// Deep copy via JSON to ensure safe concurrency
+	// Deep copy via JSON to ensure safe concurrency; scrub raw AccountToken so frontend JS never receives it.
 	raw, _ := json.Marshal(s.state)
 	var cp AppState
 	_ = json.Unmarshal(raw, &cp)
+	for i := range cp.Settings.AIProviders {
+		cp.Settings.AIProviders[i].AccountLoggedIn = cp.Settings.AIProviders[i].AccountToken != ""
+		cp.Settings.AIProviders[i].AccountToken = ""
+	}
 	return cp
+}
+
+// GetProviderAccountToken reads the decrypted account token directly in Go memory (never exposed to JS).
+func (s *Store) GetProviderAccountToken(providerID string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.state.Settings.AIProviders {
+		if p.ID == providerID {
+			return p.AccountToken
+		}
+	}
+	return ""
 }
 
 func (s *Store) Update(fn func(state *AppState) error) (AppState, error) {
@@ -306,5 +428,9 @@ func (s *Store) Update(fn func(state *AppState) error) (AppState, error) {
 	raw, _ := json.Marshal(s.state)
 	var cp AppState
 	_ = json.Unmarshal(raw, &cp)
+	for i := range cp.Settings.AIProviders {
+		cp.Settings.AIProviders[i].AccountLoggedIn = cp.Settings.AIProviders[i].AccountToken != ""
+		cp.Settings.AIProviders[i].AccountToken = ""
+	}
 	return cp, nil
 }
