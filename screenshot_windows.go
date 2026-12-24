@@ -531,6 +531,79 @@ func (s *screenshotSession) hitTestHandle(sx, sy int) ssHandle {
 	return handleNone
 }
 
+func drawAALine(buf []byte, w, h int, x0, y0, x1, y1, radius float64, r, g, b byte, alpha float64) {
+	minX := int(math.Floor(math.Min(x0, x1) - radius - 1.5))
+	maxX := int(math.Ceil(math.Max(x0, x1) + radius + 1.5))
+	minY := int(math.Floor(math.Min(y0, y1) - radius - 1.5))
+	maxY := int(math.Ceil(math.Max(y0, y1) + radius + 1.5))
+	dx := x1 - x0
+	dy := y1 - y0
+	lenSq := dx*dx + dy*dy
+
+	for py := minY; py <= maxY; py++ {
+		for px := minX; px <= maxX; px++ {
+			if px < 0 || px >= w || py < 0 || py >= h {
+				continue
+			}
+			cx := float64(px) + 0.5
+			cy := float64(py) + 0.5
+			t := 0.0
+			if lenSq > 1e-6 {
+				t = ((cx-x0)*dx + (cy-y0)*dy) / lenSq
+				if t < 0 {
+					t = 0
+				} else if t > 1 {
+					t = 1
+				}
+			}
+			dist := math.Hypot(cx-(x0+t*dx), cy-(y0+t*dy))
+			cov := clampF(radius+0.5-dist, 0, 1) * alpha
+			if cov > 0.01 {
+				blendPixelBGRA(buf, w, h, px, py, r, g, b, cov)
+			}
+		}
+	}
+}
+
+func drawAACircleArc(buf []byte, w, h int, cx, cy, rad, strokeHalf, startDeg, endDeg float64, r, g, b byte, alpha float64) {
+	minX := int(math.Floor(cx - rad - strokeHalf - 2))
+	maxX := int(math.Ceil(cx + rad + strokeHalf + 2))
+	minY := int(math.Floor(cy - rad - strokeHalf - 2))
+	maxY := int(math.Ceil(cy + rad + strokeHalf + 2))
+
+	for py := minY; py <= maxY; py++ {
+		for px := minX; px <= maxX; px++ {
+			if px < 0 || px >= w || py < 0 || py >= h {
+				continue
+			}
+			dx := float64(px) + 0.5 - cx
+			dy := float64(py) + 0.5 - cy
+			dist := math.Hypot(dx, dy)
+			ringDist := math.Abs(dist - rad)
+			if ringDist > strokeHalf+1.0 {
+				continue
+			}
+			ang := math.Atan2(dy, dx) * 180.0 / math.Pi
+			if ang < 0 {
+				ang += 360.0
+			}
+			inArc := false
+			if startDeg <= endDeg {
+				inArc = ang >= startDeg && ang <= endDeg
+			} else {
+				inArc = ang >= startDeg || ang <= endDeg
+			}
+			if !inArc {
+				continue
+			}
+			cov := clampF(strokeHalf+0.5-ringDist, 0, 1) * alpha
+			if cov > 0.01 {
+				blendPixelBGRA(buf, w, h, px, py, r, g, b, cov)
+			}
+		}
+	}
+}
+
 func (s *screenshotSession) computeToolbarLayout() {
 	s.toolbarBtns = nil
 	if s.phase != ssPhaseSelected || s.selRect.Width() < 4 || s.selRect.Height() < 4 {
@@ -538,8 +611,9 @@ func (s *screenshotSession) computeToolbarLayout() {
 		return
 	}
 
-	const barW = 228
-	const barH = 40
+	// Compact WeChat-style icon toolbar: [Reselect ↻] [Save ↓] | [Cancel ✕] [✓ 完成]
+	const barW = 200
+	const barH = 38
 	const gap = 8
 
 	b := s.bounds()
@@ -568,11 +642,11 @@ func (s *screenshotSession) computeToolbarLayout() {
 		Bottom: int32(by + barH),
 	}
 
-	// 3 crisp pill buttons inside toolbar: SAVE | CANCEL | DONE (Copy)
 	s.toolbarBtns = []ssToolbarBtn{
-		{id: "save", rect: WinRect{Left: int32(bx + 6), Top: int32(by + 5), Right: int32(bx + 76), Bottom: int32(by + 35)}},
-		{id: "cancel", rect: WinRect{Left: int32(bx + 82), Top: int32(by + 5), Right: int32(bx + 142), Bottom: int32(by + 35)}},
-		{id: "done", rect: WinRect{Left: int32(bx + 148), Top: int32(by + 5), Right: int32(bx + 222), Bottom: int32(by + 35)}},
+		{id: "reselect", rect: WinRect{Left: int32(bx + 6), Top: int32(by + 4), Right: int32(bx + 38), Bottom: int32(by + 34)}},
+		{id: "save", rect: WinRect{Left: int32(bx + 42), Top: int32(by + 4), Right: int32(bx + 74), Bottom: int32(by + 34)}},
+		{id: "cancel", rect: WinRect{Left: int32(bx + 87), Top: int32(by + 4), Right: int32(bx + 119), Bottom: int32(by + 34)}},
+		{id: "done", rect: WinRect{Left: int32(bx + 123), Top: int32(by + 4), Right: int32(bx + 194), Bottom: int32(by + 34)}},
 	}
 }
 
@@ -852,43 +926,131 @@ func (s *screenshotSession) renderFrame() {
 		drawGdiText(s.memDC, s.fontDim, px, py, pillW, pillH, dimStr, 250, 250, 255, dtCenter|dtVCenter|dtSingleLine)
 	}
 
-	// 6. Floating WeChat-style action toolbar when selection is locked
+	// 6. Floating WeChat-style icon toolbar when selection is locked
 	if s.phase == ssPhaseSelected && s.toolbarRect.Width() > 0 {
 		tx := int(s.toolbarRect.Left) - s.snap.originX
 		ty := int(s.toolbarRect.Top) - s.snap.originY
 		tw := s.toolbarRect.Width()
 		th := s.toolbarRect.Height()
-		drawRoundedCard(buf, w, h, tx, ty, tw, th, 10, 22, 22, 27, 0.96, 82, 82, 94)
+		drawRoundedCard(buf, w, h, tx, ty, tw, th, 8, 28, 28, 33, 0.96, 72, 72, 84)
 
-		for _, btn := range s.toolbarBtns {
+		// Subtle hairline divider between utility icons (reselect/save) and finish actions (cancel/done)
+		divX := tx + 80
+		for dy := ty + 9; dy < ty+th-9; dy++ {
+			blendPixelBGRA(buf, w, h, divX, dy, 74, 74, 86, 0.9)
+		}
+
+		var hoveredBtn *ssToolbarBtn
+		for i := range s.toolbarBtns {
+			btn := &s.toolbarBtns[i]
 			bx := int(btn.rect.Left) - s.snap.originX
 			by := int(btn.rect.Top) - s.snap.originY
 			bw := btn.rect.Width()
 			bh := btn.rect.Height()
 			hovered := s.hoveredBtnID == btn.id
+			if hovered {
+				hoveredBtn = btn
+			}
+
+			cx := float64(bx) + float64(bw)/2.0
+			cy := float64(by) + float64(bh)/2.0
 
 			switch btn.id {
+			case "reselect":
+				if hovered {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 52, 52, 62, 0.95, 72, 72, 84)
+				}
+				// Anti-aliased circular reselect / undo arrow (↻)
+				icR, icG, icB := byte(222), byte(224), byte(232)
+				if hovered {
+					icR, icG, icB = 255, 255, 255
+				}
+				drawAACircleArc(buf, w, h, cx, cy, 5.8, 0.9, 30, 325, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+3.2, cy-5.5, cx+6.2, cy-2.2, 0.9, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+6.2, cy-2.2, cx+2.4, cy-1.8, 0.9, icR, icG, icB, 1)
+
 			case "save":
-				bgR, bgG, bgB := byte(38), byte(38), byte(45)
 				if hovered {
-					bgR, bgG, bgB = 56, 56, 66
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 52, 52, 62, 0.95, 72, 72, 84)
 				}
-				drawRoundedCard(buf, w, h, bx, by, bw, bh, 7, bgR, bgG, bgB, 1, 70, 70, 82)
-				drawGdiText(s.memDC, s.fontBtn, bx, by, bw, bh, "保存", 238, 238, 244, dtCenter|dtVCenter|dtSingleLine)
+				// Anti-aliased WeChat download/save-to-tray icon (↓ into U-tray)
+				icR, icG, icB := byte(222), byte(224), byte(232)
+				if hovered {
+					icR, icG, icB = 255, 255, 255
+				}
+				// Downward arrow shaft + head
+				drawAALine(buf, w, h, cx, cy-6.2, cx, cy+2.0, 0.9, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-3.4, cy-1.2, cx, cy+2.4, 0.9, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+3.4, cy-1.2, cx, cy+2.4, 0.9, icR, icG, icB, 1)
+				// Bottom tray bracket
+				drawAALine(buf, w, h, cx-6.0, cy+2.5, cx-6.0, cy+5.8, 0.9, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-6.0, cy+5.8, cx+6.0, cy+5.8, 0.9, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+6.0, cy+5.8, cx+6.0, cy+2.5, 0.9, icR, icG, icB, 1)
+
 			case "cancel":
-				bgR, bgG, bgB := byte(38), byte(38), byte(45)
 				if hovered {
-					bgR, bgG, bgB = 96, 36, 42
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 86, 36, 42, 0.95, 130, 54, 62)
 				}
-				drawRoundedCard(buf, w, h, bx, by, bw, bh, 7, bgR, bgG, bgB, 1, 70, 70, 82)
-				drawGdiText(s.memDC, s.fontBtn, bx, by, bw, bh, "取消", 238, 238, 244, dtCenter|dtVCenter|dtSingleLine)
+				// Anti-aliased crisp ✕ close icon
+				icR, icG, icB := byte(232), byte(110), byte(116)
+				if hovered {
+					icR, icG, icB = 255, 255, 255
+				}
+				drawAALine(buf, w, h, cx-4.8, cy-4.8, cx+4.8, cy+4.8, 0.95, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+4.8, cy-4.8, cx-4.8, cy+4.8, 0.95, icR, icG, icB, 1)
+
 			case "done":
-				bgR, bgG, bgB := byte(0), byte(111), byte(238)
 				if hovered {
-					bgR, bgG, bgB = 26, 132, 255
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 22, 163, 74, 0.95, 42, 198, 102)
+				} else {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 38, 42, 46, 0.95, 62, 68, 76)
 				}
-				drawRoundedCard(buf, w, h, bx, by, bw, bh, 7, bgR, bgG, bgB, 1, 56, 152, 255)
-				drawGdiText(s.memDC, s.fontBtn, bx, by, bw, bh, "复制", 255, 255, 255, dtCenter|dtVCenter|dtSingleLine)
+				// WeChat signature green ✓ checkmark icon + crisp "完成" label
+				ckR, ckG, ckB := byte(7), byte(193), byte(96)
+				if hovered {
+					ckR, ckG, ckB = 255, 255, 255
+				}
+				kx := float64(bx) + 15.0
+				drawAALine(buf, w, h, kx-4.6, cy+0.2, kx-1.2, cy+3.8, 1.05, ckR, ckG, ckB, 1)
+				drawAALine(buf, w, h, kx-1.2, cy+3.8, kx+5.2, cy-3.6, 1.05, ckR, ckG, ckB, 1)
+				drawGdiText(s.memDC, s.fontBtn, bx+24, by, bw-28, bh, "完成", 248, 248, 252, dtCenter|dtVCenter|dtSingleLine)
+			}
+		}
+
+		// Sleek WeChat-style hover tooltip below (or above) the hovered icon
+		if hoveredBtn != nil {
+			var tip string
+			switch hoveredBtn.id {
+			case "reselect":
+				tip = "重新框选"
+			case "save":
+				tip = "保存 (Ctrl+S)"
+			case "cancel":
+				tip = "退出 (Esc)"
+			case "done":
+				tip = "复制并完成 (Enter)"
+			}
+			if tip != "" {
+				tipW := len([]rune(tip))*11 + 20
+				if tipW < 64 {
+					tipW = 64
+				}
+				const tipH = 24
+				hbCenter := int(hoveredBtn.rect.Left+hoveredBtn.rect.Right)/2 - s.snap.originX
+				tipX := hbCenter - tipW/2
+				tipY := ty + th + 6
+				if tipY+tipH > h-6 {
+					tipY = ty - tipH - 6
+				}
+				if tipX < 6 {
+					tipX = 6
+				}
+				if tipX+tipW > w-6 {
+					tipX = w - tipW - 6
+				}
+				_, _, _ = procGdiFlush.Call()
+				drawRoundedCard(buf, w, h, tipX, tipY, tipW, tipH, 6, 18, 18, 22, 0.94, 70, 70, 82)
+				drawGdiText(s.memDC, s.fontLoupe, tipX, tipY, tipW, tipH, tip, 236, 238, 246, dtCenter|dtVCenter|dtSingleLine)
 			}
 		}
 	}
@@ -1073,6 +1235,15 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 			for _, btn := range s.toolbarBtns {
 				if ptInRect(cx, cy, btn.rect) {
 					switch btn.id {
+					case "reselect":
+						s.phase = ssPhaseHover
+						s.selRect = WinRect{}
+						s.toolbarRect = WinRect{}
+						s.toolbarBtns = nil
+						s.hoveredBtnID = ""
+						s.hoverRect = s.findAutoWindowRect(cx, cy)
+						s.setCursorForPoint(cx, cy)
+						s.renderFrame()
 					case "done":
 						s.finishCopy()
 					case "save":
