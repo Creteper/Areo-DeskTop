@@ -432,6 +432,7 @@ const (
 	ssPhaseSelected                 // Selection locked; supports move/resize handles + floating toolbar
 	ssPhaseMoving                   // Dragging selection body
 	ssPhaseResizing                 // Dragging one of 8 resize handles
+	ssPhaseDrawing                  // Drawing annotation inside selection
 )
 
 type ssHandle int
@@ -480,10 +481,24 @@ type screenshotSession struct {
 	activeHandle   ssHandle
 	toolbarRect    WinRect
 	toolbarBtns    []ssToolbarBtn
+	subBarRect     WinRect
+	subBarBtns     []ssToolbarBtn
 	hoveredBtnID   string
 	closing        bool
 	savingDialog   bool
 	onOCR          func(pngBytes []byte, w, h int)
+
+	// WeChat-style annotation tools (rect, ellipse, arrow, pen, text)
+	activeTool  ssTool
+	activeColor ssColor
+	sizeLevel   int // 0=S, 1=M, 2=L
+	annotations []ssAnnotation
+	drawingAnn  *ssAnnotation
+	editHwnd    uintptr
+	editFont    uintptr
+	editBrush   uintptr
+	editX       int
+	editY       int
 }
 
 var (
@@ -667,13 +682,20 @@ func drawAACircleArc(buf []byte, w, h int, cx, cy, rad, strokeHalf, startDeg, en
 
 func (s *screenshotSession) computeToolbarLayout() {
 	s.toolbarBtns = nil
-	if s.phase != ssPhaseSelected || s.selRect.Width() < 4 || s.selRect.Height() < 4 {
+	s.subBarBtns = nil
+	s.subBarRect = WinRect{}
+	if s.phase != ssPhaseSelected && s.phase != ssPhaseDrawing {
+		s.toolbarRect = WinRect{}
+		return
+	}
+	if s.selRect.Width() < 4 || s.selRect.Height() < 4 {
 		s.toolbarRect = WinRect{}
 		return
 	}
 
-	// Compact WeChat-style icon toolbar (DPI-scaled): [Reselect ↻] [OCR 文] [Save ↓] | [Cancel ✕] [✓ 完成]
-	barW := s.dp(236)
+	// Full WeChat-style icon toolbar (DPI-scaled):
+	// [□ Rect] [○ Ellipse] [↗ Arrow] [✎ Pen] [T Text] | [文 OCR] | [↶ Undo] [↓ Save] [✕ Cancel] [✓ 完成]
+	barW := s.dp(420)
 	barH := s.dp(38)
 	gap := s.dp(8)
 	edgePad := s.dp(6)
@@ -681,13 +703,14 @@ func (s *screenshotSession) computeToolbarLayout() {
 	b := s.bounds()
 	bx := int(s.selRect.Right) - barW
 	by := int(s.selRect.Bottom) + gap
+	placedAbove := false
 
 	if by+barH > int(b.Bottom)-edgePad {
-		// Flip above selection if bottom has no room
 		by = int(s.selRect.Top) - barH - gap
+		placedAbove = true
 		if by < int(b.Top)+edgePad {
-			// Place inside bottom-right of selection for fullscreen captures
 			by = int(s.selRect.Bottom) - barH - gap
+			placedAbove = false
 		}
 	}
 	if bx < int(b.Left)+edgePad {
@@ -706,20 +729,84 @@ func (s *screenshotSession) computeToolbarLayout() {
 
 	bTop := int32(by + s.dp(4))
 	bBot := int32(by + s.dp(34))
-	s.toolbarBtns = []ssToolbarBtn{
-		{id: "reselect", rect: WinRect{Left: int32(bx + s.dp(6)), Top: bTop, Right: int32(bx + s.dp(38)), Bottom: bBot}},
-		{id: "ocr", rect: WinRect{Left: int32(bx + s.dp(42)), Top: bTop, Right: int32(bx + s.dp(74)), Bottom: bBot}},
-		{id: "save", rect: WinRect{Left: int32(bx + s.dp(78)), Top: bTop, Right: int32(bx + s.dp(110)), Bottom: bBot}},
-		{id: "cancel", rect: WinRect{Left: int32(bx + s.dp(123)), Top: bTop, Right: int32(bx + s.dp(155)), Bottom: bBot}},
-		{id: "done", rect: WinRect{Left: int32(bx + s.dp(159)), Top: bTop, Right: int32(bx + s.dp(230)), Bottom: bBot}},
+	btnW := s.dp(32)
+	btnGap := s.dp(4)
+	curX := bx + s.dp(6)
+	addBtn := func(id string, w int) {
+		s.toolbarBtns = append(s.toolbarBtns, ssToolbarBtn{
+			id:   id,
+			rect: WinRect{Left: int32(curX), Top: bTop, Right: int32(curX + w), Bottom: bBot},
+		})
+		curX += w + btnGap
+	}
+
+	// Drawing tools group
+	addBtn("rect", btnW)
+	addBtn("ellipse", btnW)
+	addBtn("arrow", btnW)
+	addBtn("pen", btnW)
+	addBtn("text", btnW)
+	curX += s.dp(8) // divider 1
+	// OCR tool
+	addBtn("ocr", btnW)
+	curX += s.dp(8) // divider 2
+	// Utility & finish group
+	addBtn("undo", btnW)
+	addBtn("save", btnW)
+	addBtn("cancel", btnW)
+	addBtn("done", s.dp(72))
+
+	// Secondary Color & Stroke-Size Sub-Toolbar when any drawing tool is active
+	if s.activeTool != toolNone {
+		subW := s.dp(248)
+		subH := s.dp(34)
+		sx := bx
+		sy := by + barH + s.dp(6)
+		if placedAbove || sy+subH > int(b.Bottom)-edgePad {
+			sy = by - subH - s.dp(6)
+		}
+		if sx+subW > int(b.Right)-edgePad {
+			sx = int(b.Right) - subW - edgePad
+		}
+		if sx < int(b.Left)+edgePad {
+			sx = int(b.Left) + edgePad
+		}
+		s.subBarRect = WinRect{
+			Left:   int32(sx),
+			Top:    int32(sy),
+			Right:  int32(sx + subW),
+			Bottom: int32(sy + subH),
+		}
+		st := int32(sy + s.dp(4))
+		sb := int32(sy + s.dp(30))
+		scx := sx + s.dp(8)
+		for i := 0; i < 3; i++ {
+			id := fmt.Sprintf("size:%d", i)
+			s.subBarBtns = append(s.subBarBtns, ssToolbarBtn{
+				id:   id,
+				rect: WinRect{Left: int32(scx), Top: st, Right: int32(scx + s.dp(24)), Bottom: sb},
+			})
+			scx += s.dp(26)
+		}
+		scx += s.dp(10) // divider
+		for i := range ssPalette {
+			id := fmt.Sprintf("color:%d", i)
+			s.subBarBtns = append(s.subBarBtns, ssToolbarBtn{
+				id:   id,
+				rect: WinRect{Left: int32(scx), Top: st, Right: int32(scx + s.dp(22)), Bottom: sb},
+			})
+			scx += s.dp(24)
+		}
 	}
 }
 
 func (s *screenshotSession) setCursorForPoint(sx, sy int) {
 	var id uintptr = idcCross
 	if s.phase == ssPhaseSelected {
-		if ptInRect(sx, sy, s.toolbarRect) {
+		if ptInRect(sx, sy, s.toolbarRect) || (s.subBarRect.Width() > 0 && ptInRect(sx, sy, s.subBarRect)) {
 			id = idcHand
+		} else if s.activeTool != toolNone && ptInRect(sx, sy, s.selRect) {
+			id = idcCross
 		} else {
 			switch s.hitTestHandle(sx, sy) {
 			case handleTL, handleBR:
@@ -942,6 +1029,21 @@ func (s *screenshotSession) renderFrame() {
 			copy(buf[off:off+rowBytes], s.snap.bgra[off:off+rowBytes])
 		}
 
+		// 2b. Render committed & in-progress annotations clipped to active selection rectangle
+		if len(s.annotations) > 0 || s.drawingAnn != nil {
+			clip := WinRect{Left: int32(lx0), Top: int32(ly0), Right: int32(lx1), Bottom: int32(ly1)}
+			for _, ann := range s.annotations {
+				renderAnnotationVector(buf, w, h, clip, s.snap.originX, s.snap.originY, ann, s.dpiScale)
+			}
+			if s.drawingAnn != nil {
+				renderAnnotationVector(buf, w, h, clip, s.snap.originX, s.snap.originY, *s.drawingAnn, s.dpiScale)
+			}
+			for _, ann := range s.annotations {
+				renderAnnotationText(s.memDC, clip, s.snap.originX, s.snap.originY, ann, s.dpiScale)
+			}
+			_, _, _ = procGdiFlush.Call()
+		}
+
 		// 3. Crisp DPI-scaled accent blue border (#007AFF)
 		borderT := s.dp(2)
 		if borderT < 2 {
@@ -1004,18 +1106,20 @@ func (s *screenshotSession) renderFrame() {
 	}
 
 	// 6. Floating WeChat-style DPI-scaled icon toolbar when selection is locked
-	if s.phase == ssPhaseSelected && s.toolbarRect.Width() > 0 {
+	if (s.phase == ssPhaseSelected || s.phase == ssPhaseDrawing) && s.toolbarRect.Width() > 0 {
 		tx := int(s.toolbarRect.Left) - s.snap.originX
 		ty := int(s.toolbarRect.Top) - s.snap.originY
 		tw := s.toolbarRect.Width()
 		th := s.toolbarRect.Height()
 		drawRoundedCard(buf, w, h, tx, ty, tw, th, s.dpf(8), 28, 28, 33, 0.96, 72, 72, 84)
 
-		// Subtle hairline divider between utility icons (reselect/ocr/save) and finish actions (cancel/done)
-		divX := tx + s.dp(116)
+		// Two subtle hairline dividers: [draw tools] | [ocr] | [undo/save/cancel/done]
 		divPad := s.dp(9)
-		for dy := ty + divPad; dy < ty+th-divPad; dy++ {
-			blendPixelBGRA(buf, w, h, divX, dy, 74, 74, 86, 0.9)
+		for _, divOff := range []int{s.dp(188), s.dp(232)} {
+			divX := tx + divOff
+			for dy := ty + divPad; dy < ty+th-divPad; dy++ {
+				blendPixelBGRA(buf, w, h, divX, dy, 74, 74, 86, 0.9)
+			}
 		}
 
 		var hoveredBtn *ssToolbarBtn
@@ -1031,11 +1135,102 @@ func (s *screenshotSession) renderFrame() {
 				hoveredBtn = btn
 			}
 
+			isToolActive := (btn.id == "rect" && s.activeTool == toolRect) ||
+				(btn.id == "ellipse" && s.activeTool == toolEllipse) ||
+				(btn.id == "arrow" && s.activeTool == toolArrow) ||
+				(btn.id == "pen" && s.activeTool == toolPen) ||
+				(btn.id == "text" && s.activeTool == toolText)
+
 			cx := float64(bx) + float64(bw)/2.0
 			cy := float64(by) + float64(bh)/2.0
 
 			switch btn.id {
-			case "reselect":
+			case "rect":
+				if isToolActive {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 22, 62, 42, 0.95, 7, 193, 96)
+				} else if hovered {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
+				}
+				icR, icG, icB := byte(222), byte(224), byte(232)
+				if isToolActive {
+					icR, icG, icB = 7, 193, 96
+				} else if hovered {
+					icR, icG, icB = 255, 255, 255
+				}
+				sw := s.dpf(0.9)
+				rx, ry := s.dpf(6.2), s.dpf(5.2)
+				drawAALine(buf, w, h, cx-rx, cy-ry, cx+rx, cy-ry, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+rx, cy-ry, cx+rx, cy+ry, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+rx, cy+ry, cx-rx, cy+ry, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-rx, cy+ry, cx-rx, cy-ry, sw, icR, icG, icB, 1)
+
+			case "ellipse":
+				if isToolActive {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 22, 62, 42, 0.95, 7, 193, 96)
+				} else if hovered {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
+				}
+				icR, icG, icB := byte(222), byte(224), byte(232)
+				if isToolActive {
+					icR, icG, icB = 7, 193, 96
+				} else if hovered {
+					icR, icG, icB = 255, 255, 255
+				}
+				drawAACircleArc(buf, w, h, cx, cy, s.dpf(6.0), s.dpf(0.9), 0, 360, icR, icG, icB, 1)
+
+			case "arrow":
+				if isToolActive {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 22, 62, 42, 0.95, 7, 193, 96)
+				} else if hovered {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
+				}
+				icR, icG, icB := byte(222), byte(224), byte(232)
+				if isToolActive {
+					icR, icG, icB = 7, 193, 96
+				} else if hovered {
+					icR, icG, icB = 255, 255, 255
+				}
+				sw := s.dpf(0.95)
+				drawAALine(buf, w, h, cx-5.5*s.dpiScale, cy+5.5*s.dpiScale, cx+5.5*s.dpiScale, cy-5.5*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+0.5*s.dpiScale, cy-5.5*s.dpiScale, cx+5.5*s.dpiScale, cy-5.5*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+5.5*s.dpiScale, cy-5.5*s.dpiScale, cx+5.5*s.dpiScale, cy-0.5*s.dpiScale, sw, icR, icG, icB, 1)
+
+			case "pen":
+				if isToolActive {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 22, 62, 42, 0.95, 7, 193, 96)
+				} else if hovered {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
+				}
+				icR, icG, icB := byte(222), byte(224), byte(232)
+				if isToolActive {
+					icR, icG, icB = 7, 193, 96
+				} else if hovered {
+					icR, icG, icB = 255, 255, 255
+				}
+				sw := s.dpf(0.9)
+				drawAALine(buf, w, h, cx-5.5*s.dpiScale, cy+5.5*s.dpiScale, cx+3.5*s.dpiScale, cy-3.5*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-2.0*s.dpiScale, cy+5.8*s.dpiScale, cx+5.8*s.dpiScale, cy-2.0*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+3.5*s.dpiScale, cy-3.5*s.dpiScale, cx+5.8*s.dpiScale, cy-2.0*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-5.5*s.dpiScale, cy+5.5*s.dpiScale, cx-2.0*s.dpiScale, cy+5.8*s.dpiScale, sw, icR, icG, icB, 1)
+
+			case "text":
+				if isToolActive {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 22, 62, 42, 0.95, 7, 193, 96)
+				} else if hovered {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
+				}
+				icR, icG, icB := byte(222), byte(224), byte(232)
+				if isToolActive {
+					icR, icG, icB = 7, 193, 96
+				} else if hovered {
+					icR, icG, icB = 255, 255, 255
+				}
+				sw := s.dpf(0.95)
+				drawAALine(buf, w, h, cx-5.5*s.dpiScale, cy-5.5*s.dpiScale, cx+5.5*s.dpiScale, cy-5.5*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx, cy-5.5*s.dpiScale, cx, cy+6.0*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-2.5*s.dpiScale, cy+6.0*s.dpiScale, cx+2.5*s.dpiScale, cy+6.0*s.dpiScale, sw, icR, icG, icB, 1)
+
+			case "undo":
 				if hovered {
 					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
 				}
@@ -1044,9 +1239,9 @@ func (s *screenshotSession) renderFrame() {
 					icR, icG, icB = 255, 255, 255
 				}
 				sw := s.dpf(0.9)
-				drawAACircleArc(buf, w, h, cx, cy, s.dpf(5.8), sw, 30, 325, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+s.dpf(3.2), cy-s.dpf(5.5), cx+s.dpf(6.2), cy-s.dpf(2.2), sw, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+s.dpf(6.2), cy-s.dpf(2.2), cx+s.dpf(2.4), cy-s.dpf(1.8), sw, icR, icG, icB, 1)
+				drawAACircleArc(buf, w, h, cx, cy, s.dpf(5.6), sw, 215, 145, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-3.2*s.dpiScale, cy-5.5*s.dpiScale, cx-6.2*s.dpiScale, cy-2.2*s.dpiScale, sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-6.2*s.dpiScale, cy-2.2*s.dpiScale, cx-2.4*s.dpiScale, cy-1.8*s.dpiScale, sw, icR, icG, icB, 1)
 
 			case "ocr":
 				if hovered {
@@ -1115,20 +1310,85 @@ func (s *screenshotSession) renderFrame() {
 			}
 		}
 
-		// Sleek WeChat-style hover tooltip below (or above) the hovered icon
-		if hoveredBtn != nil {
+		// 6b. Render Color & Stroke-Size Sub-Toolbar when any drawing tool is active
+		if s.subBarRect.Width() > 0 {
+			sx := int(s.subBarRect.Left) - s.snap.originX
+			sy := int(s.subBarRect.Top) - s.snap.originY
+			sw := s.subBarRect.Width()
+			sh := s.subBarRect.Height()
+			_, _, _ = procGdiFlush.Call()
+			drawRoundedCard(buf, w, h, sx, sy, sw, sh, s.dpf(7), 26, 26, 31, 0.96, 72, 72, 84)
+
+			// Divider between 3 size dots and 6 color dots
+			sDivX := sx + s.dp(90)
+			for dy := sy + s.dp(8); dy < sy+sh-s.dp(8); dy++ {
+				blendPixelBGRA(buf, w, h, sDivX, dy, 74, 74, 86, 0.9)
+			}
+
+			for i := range s.subBarBtns {
+				sb := &s.subBarBtns[i]
+				sbx := int(sb.rect.Left) - s.snap.originX
+				sby := int(sb.rect.Top) - s.snap.originY
+				sbw := sb.rect.Width()
+				sbh := sb.rect.Height()
+				scx := float64(sbx) + float64(sbw)/2.0
+				scy := float64(sby) + float64(sbh)/2.0
+
+				if len(sb.id) == 6 && sb.id[:5] == "size:" {
+					lvl := int(sb.id[5] - '0')
+					rads := []float64{2.5, 4.0, 5.6}
+					active := s.sizeLevel == lvl
+					if active {
+						drawRoundedCard(buf, w, h, sbx, sby, sbw, sbh, s.dpf(5), 50, 52, 62, 0.95, 86, 88, 102)
+					}
+					dotR, dotG, dotB := byte(175), byte(178), byte(190)
+					if active {
+						dotR, dotG, dotB = 7, 193, 96
+					}
+					drawAAFilledCircle(buf, w, h, scx, scy, s.dpf(rads[lvl]), dotR, dotG, dotB, 1)
+				} else if len(sb.id) == 7 && sb.id[:6] == "color:" {
+					idx := int(sb.id[6] - '0')
+					if idx >= 0 && idx < len(ssPalette) {
+						col := ssPalette[idx]
+						active := s.activeColor == col
+						if active {
+							drawAAFilledCircle(buf, w, h, scx, scy, s.dpf(8.2), 255, 255, 255, 1)
+							drawAAFilledCircle(buf, w, h, scx, scy, s.dpf(6.6), 26, 26, 31, 1)
+						}
+						drawAAFilledCircle(buf, w, h, scx, scy, s.dpf(5.5), col.r, col.g, col.b, 1)
+					}
+				}
+			}
+		}
+
+		// Sleek WeChat-style hover tooltip (only when sub-bar isn't occupying that space)
+		if hoveredBtn != nil && s.subBarRect.Width() == 0 {
 			var tip string
 			switch hoveredBtn.id {
-			case "reselect":
-				tip = "重新框选"
+			case "rect":
+				tip = "矩形"
+			case "ellipse":
+				tip = "椭圆"
+			case "arrow":
+				tip = "箭头"
+			case "pen":
+				tip = "画笔"
+			case "text":
+				tip = "文字"
 			case "ocr":
-				tip = "提取文字 (O)"
+				tip = "提取文字"
+			case "undo":
+				if len(s.annotations) > 0 {
+					tip = "撤销 (Ctrl+Z)"
+				} else {
+					tip = "重新框选"
+				}
 			case "save":
 				tip = "保存 (Ctrl+S)"
 			case "cancel":
 				tip = "退出 (Esc)"
 			case "done":
-				tip = "复制并完成 (Enter)"
+				tip = "复制完成 (Enter)"
 			}
 			if tip != "" {
 				tipW := s.dp(len([]rune(tip))*11 + 20)
@@ -1173,8 +1433,13 @@ func (s *screenshotSession) finishCopy() {
 	if s.closing {
 		return
 	}
+	s.commitTextInput()
 	s.closing = true
-	copySnapshotRectToClipboard(s.snap, s.selRect)
+	if len(s.annotations) > 0 {
+		s.copyAnnotatedToClipboard()
+	} else {
+		copySnapshotRectToClipboard(s.snap, s.selRect)
+	}
 	_, _, _ = procReleaseCapture.Call()
 	_, _, _ = procDestroyWindow.Call(s.hwnd)
 }
@@ -1183,7 +1448,14 @@ func (s *screenshotSession) finishOCR() {
 	if s.closing {
 		return
 	}
-	pngBytes, imgW, imgH := encodeSnapshotRectToPNG(s.snap, s.selRect)
+	s.commitTextInput()
+	var pngBytes []byte
+	var imgW, imgH int
+	if len(s.annotations) > 0 {
+		pngBytes, imgW, imgH = s.encodeAnnotatedPNG()
+	} else {
+		pngBytes, imgW, imgH = encodeSnapshotRectToPNG(s.snap, s.selRect)
+	}
 	cb := s.onOCR
 	s.closing = true
 	_, _, _ = procReleaseCapture.Call()
@@ -1197,11 +1469,17 @@ func (s *screenshotSession) finishSave() {
 	if s.closing || s.savingDialog {
 		return
 	}
+	s.commitTextInput()
 	s.savingDialog = true
 	_, _, _ = procReleaseCapture.Call()
 	// Hide overlay while Windows Save File dialog is open so user sees their desktop cleanly
 	_, _, _ = procShowWindow.Call(s.hwnd, swHide)
-	saved := saveSnapshotRectToPNG(0, s.snap, s.selRect)
+	var saved bool
+	if len(s.annotations) > 0 {
+		saved = s.saveAnnotatedPNGDialog()
+	} else {
+		saved = saveSnapshotRectToPNG(0, s.snap, s.selRect)
+	}
 	s.savingDialog = false
 	if saved {
 		s.closing = true
@@ -1226,6 +1504,17 @@ func (s *screenshotSession) cancel() {
 func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 	s := activeScreenshot
 	switch message {
+	case wmCtlColorEd:
+		if s != nil && s.editHwnd != 0 && lParam == s.editHwnd {
+			c := s.activeColor
+			colRef := uintptr(uint32(c.r) | (uint32(c.g) << 8) | (uint32(c.b) << 16))
+			_, _, _ = procSetTextColor.Call(wParam, colRef)
+			_, _, _ = procSetBkColor.Call(wParam, uintptr(uint32(30)|(uint32(30)<<8)|(uint32(36)<<16)))
+			if s.editBrush != 0 {
+				return s.editBrush
+			}
+		}
+
 	case wmEraseBkgnd:
 		return 1
 	case wmPaint:
@@ -1295,6 +1584,18 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 			}
 			s.selRect = WinRect{Left: int32(nl), Top: int32(nt), Right: int32(nl + rw), Bottom: int32(nt + rh)}
 			s.computeToolbarLayout()
+		case ssPhaseDrawing:
+			if s.drawingAnn != nil {
+				if s.drawingAnn.tool == toolPen {
+					n := len(s.drawingAnn.points)
+					if n == 0 || math.Hypot(float64(cx-s.drawingAnn.points[n-1].x), float64(cy-s.drawingAnn.points[n-1].y)) >= 2.0 {
+						s.drawingAnn.points = append(s.drawingAnn.points, ssPoint{x: cx, y: cy})
+					}
+				} else {
+					s.drawingAnn.x1 = cx
+					s.drawingAnn.y1 = cy
+				}
+			}
 		case ssPhaseResizing:
 			l := int(s.moveOrigSel.Left)
 			t := int(s.moveOrigSel.Top)
@@ -1345,19 +1646,63 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 		}
 
 		if s.phase == ssPhaseSelected {
-			// Check floating toolbar clicks first
+			// Check color/size sub-toolbar clicks first
+			for _, sb := range s.subBarBtns {
+				if ptInRect(cx, cy, sb.rect) {
+					if len(sb.id) == 6 && sb.id[:5] == "size:" {
+						s.sizeLevel = int(sb.id[5] - '0')
+					} else if len(sb.id) == 7 && sb.id[:6] == "color:" {
+						idx := int(sb.id[6] - '0')
+						if idx >= 0 && idx < len(ssPalette) {
+							s.activeColor = ssPalette[idx]
+						}
+					}
+					s.renderFrame()
+					return 0
+				}
+			}
+
+			// Check main floating toolbar clicks
 			for _, btn := range s.toolbarBtns {
 				if ptInRect(cx, cy, btn.rect) {
-					switch btn.id {
-					case "reselect":
-						s.phase = ssPhaseHover
-						s.selRect = WinRect{}
-						s.toolbarRect = WinRect{}
-						s.toolbarBtns = nil
-						s.hoveredBtnID = ""
-						s.hoverRect = s.findAutoWindowRect(cx, cy)
-						s.setCursorForPoint(cx, cy)
+					s.commitTextInput()
+					toggleTool := func(t ssTool) {
+						if s.activeTool == t {
+							s.activeTool = toolNone
+						} else {
+							s.activeTool = t
+						}
+						s.computeToolbarLayout()
 						s.renderFrame()
+					}
+					switch btn.id {
+					case "rect":
+						toggleTool(toolRect)
+					case "ellipse":
+						toggleTool(toolEllipse)
+					case "arrow":
+						toggleTool(toolArrow)
+					case "pen":
+						toggleTool(toolPen)
+					case "text":
+						toggleTool(toolText)
+					case "undo":
+						if len(s.annotations) > 0 {
+							s.annotations = s.annotations[:len(s.annotations)-1]
+							s.renderFrame()
+						} else {
+							s.activeTool = toolNone
+							s.phase = ssPhaseHover
+							s.selRect = WinRect{}
+							s.toolbarRect = WinRect{}
+							s.toolbarBtns = nil
+							s.subBarRect = WinRect{}
+							s.subBarBtns = nil
+							s.hoveredBtnID = ""
+							s.hoverRect = s.findAutoWindowRect(cx, cy)
+							s.setCursorForPoint(cx, cy)
+							s.renderFrame()
+						}
 					case "ocr":
 						s.finishOCR()
 					case "done":
@@ -1369,6 +1714,39 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 					}
 					return 0
 				}
+			}
+
+			// If user was typing text, clicking outside commits the text annotation first
+			if s.editHwnd != 0 {
+				s.commitTextInput()
+				if s.activeTool != toolText {
+					return 0
+				}
+			}
+
+			// If a drawing/text tool is active and click is inside selection, draw/annotate!
+			if s.activeTool != toolNone && ptInRect(cx, cy, s.selRect) {
+				if s.activeTool == toolText {
+					s.startTextInput(cx, cy)
+					return 0
+				}
+				ann := ssAnnotation{
+					tool:      s.activeTool,
+					color:     s.activeColor,
+					sizeLevel: s.sizeLevel,
+					x0:        cx,
+					y0:        cy,
+					x1:        cx,
+					y1:        cy,
+				}
+				if s.activeTool == toolPen {
+					ann.points = []ssPoint{{x: cx, y: cy}}
+				}
+				s.drawingAnn = &ann
+				s.phase = ssPhaseDrawing
+				_, _, _ = procSetCapture.Call(hwnd)
+				s.renderFrame()
+				return 0
 			}
 
 			// Check resize handles or selection body drag
@@ -1408,6 +1786,16 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 				s.phase = ssPhaseHover
 			}
 			s.renderFrame()
+		} else if s.phase == ssPhaseDrawing {
+			if s.drawingAnn != nil {
+				ann := *s.drawingAnn
+				s.drawingAnn = nil
+				if ann.tool == toolPen || math.Abs(float64(ann.x1-ann.x0)) >= 3 || math.Abs(float64(ann.y1-ann.y0)) >= 3 {
+					s.annotations = append(s.annotations, ann)
+				}
+			}
+			s.phase = ssPhaseSelected
+			s.renderFrame()
 		} else if s.phase == ssPhaseMoving || s.phase == ssPhaseResizing {
 			s.phase = ssPhaseSelected
 			s.activeHandle = handleNone
@@ -1417,8 +1805,8 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 		return 0
 
 	case wmLButtonDbl:
-		// Double-clicking inside locked selection copies immediately (exact WeChat muscle memory!)
-		if s != nil && !s.closing && s.phase == ssPhaseSelected {
+		// Double-clicking inside locked selection copies immediately (when not annotating)
+		if s != nil && !s.closing && s.phase == ssPhaseSelected && s.activeTool == toolNone {
 			if cx, cy, ok := GetCursorPoint(); ok && ptInRect(cx, cy, s.selRect) && !ptInRect(cx, cy, s.toolbarRect) {
 				s.finishCopy()
 			}
@@ -1476,6 +1864,11 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 			if s.phase == ssPhaseSelected {
 				s.finishOCR()
 			}
+		case 'Z':
+			if ctrlDown() && s.phase == ssPhaseSelected && len(s.annotations) > 0 {
+				s.annotations = s.annotations[:len(s.annotations)-1]
+				s.renderFrame()
+			}
 		case 'S':
 			if ctrlDown() && s.phase == ssPhaseSelected {
 				s.finishSave()
@@ -1517,6 +1910,20 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 
 	case wmTimer:
 		if s != nil && !s.closing && !s.savingDialog && wParam == ssEscTimerID {
+			if s.editHwnd != 0 {
+				// While typing text in EDIT control, Enter commits text and Esc cancels just the text box
+				entSt, _, _ := procGetAsyncKeyState.Call(vkReturn)
+				if (entSt & 0x8000) != 0 {
+					s.commitTextInput()
+					return 0
+				}
+				escSt, _, _ := procGetAsyncKeyState.Call(vkEscape)
+				if (escSt & 0x8000) != 0 {
+					s.cancelTextInput()
+					return 0
+				}
+				return 0
+			}
 			st, _, _ := procGetAsyncKeyState.Call(vkEscape)
 			if (st & 0x8000) != 0 {
 				s.cancel()
@@ -1525,6 +1932,16 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 		return 0
 
 	case wmDestroy:
+		if s != nil {
+			if s.editFont != 0 {
+				_, _, _ = procDeleteObject.Call(s.editFont)
+				s.editFont = 0
+			}
+			if s.editBrush != 0 {
+				_, _, _ = procDeleteObject.Call(s.editBrush)
+				s.editBrush = 0
+			}
+		}
 		_, _, _ = procKillTimer.Call(hwnd, ssEscTimerID)
 		_, _, _ = procPostQuitMessage.Call(0)
 		return 0
@@ -1686,11 +2103,13 @@ func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
 			fontDim:   fontDim,
 			fontBtn:   fontBtn,
 			fontLoupe: fontLoupe,
-			dpiScale:  dpiScale,
-			phase:     ssPhaseHover,
-			cursorX:   cx,
-			cursorY:   cy,
-			onOCR:     onOCR,
+			dpiScale:    dpiScale,
+			phase:       ssPhaseHover,
+			cursorX:     cx,
+			cursorY:     cy,
+			onOCR:       onOCR,
+			activeColor: ssPalette[0], // WeChat signature red default
+			sizeLevel:   1,            // Medium stroke default
 		}
 		session.hoverRect = session.findAutoWindowRect(cx, cy)
 		activeScreenshot = session
