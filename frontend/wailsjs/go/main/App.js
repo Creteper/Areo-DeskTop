@@ -14,6 +14,10 @@ export function AddTodo(arg1, arg2, arg3) {
   return window['go']['main']['App']['AddTodo'](arg1, arg2, arg3);
 }
 
+export function CancelDeepSeekLogin() {
+  return window['go']['main']['App']['CancelDeepSeekLogin']();
+}
+
 export function CloseLauncher() {
   return window['go']['main']['App']['CloseLauncher']();
 }
@@ -80,6 +84,10 @@ export function GetRuntimeStatus() {
 
 export function HideToTray() {
   return window['go']['main']['App']['HideToTray']();
+}
+
+export function LogoutDeepSeek() {
+  return window['go']['main']['App']['LogoutDeepSeek']();
 }
 
 export function MinimizeWindow() {
@@ -156,6 +164,10 @@ export function SnapPillTo(arg1) {
 
 export function SnoozePopup(arg1) {
   return window['go']['main']['App']['SnoozePopup'](arg1);
+}
+
+export function StartDeepSeekLogin() {
+  return window['go']['main']['App']['StartDeepSeekLogin']();
 }
 
 export function ToggleBlockCompleted(arg1, arg2) {

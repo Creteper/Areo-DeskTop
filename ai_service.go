@@ -29,7 +29,8 @@ func fallbackModelsForProvider(p AIProvider) []string {
 }
 
 func fetchModelsForProvider(ctx context.Context, p AIProvider) []AIModelOption {
-	keyMissing := !p.IsCustom && p.RequiresKey && strings.TrimSpace(p.APIKey) == ""
+	hasAccount := p.ID == "deepseek" && (p.AccountLoggedIn || strings.TrimSpace(p.AccountToken) != "")
+	keyMissing := !p.IsCustom && p.RequiresKey && strings.TrimSpace(p.APIKey) == "" && !hasAccount
 	if keyMissing {
 		fb := fallbackModelsForProvider(p)
 		out := make([]AIModelOption, 0, len(fb))
@@ -144,10 +145,15 @@ func fetchModelsForProvider(ctx context.Context, p AIProvider) []AIModelOption {
 		modelsURL := baseURL + "/models"
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
 		if err == nil {
+			reqClient := client
 			if k := strings.TrimSpace(p.APIKey); k != "" {
 				req.Header.Set("Authorization", "Bearer "+k)
+			} else if p.ID == "deepseek" && strings.TrimSpace(p.AccountToken) != "" && isStrictDeepSeekInferenceOrigin(modelsURL) {
+				// Strictly bind DeepSeek account token to https://api.deepseek.com with redirects disabled
+				req.Header.Set(deepseekTokenHeader, strings.TrimSpace(p.AccountToken))
+				reqClient = newStrictDeepSeekHTTPClient(6 * time.Second)
 			}
-			if resp, err := client.Do(req); err == nil {
+			if resp, err := reqClient.Do(req); err == nil {
 				defer resp.Body.Close()
 				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 					var body struct {
@@ -224,8 +230,9 @@ func TranslateOCRLines(provider AIProvider, modelID string, targetLang string, l
 	if strings.TrimSpace(modelID) == "" {
 		return nil, fmt.Errorf("请先在「屏幕截图」设置中选择翻译模型")
 	}
-	if !provider.IsCustom && provider.RequiresKey && strings.TrimSpace(provider.APIKey) == "" {
-		return nil, fmt.Errorf("提供商 %s 尚未配置 API Key", provider.Name)
+	hasAccount := provider.ID == "deepseek" && strings.TrimSpace(provider.AccountToken) != ""
+	if !provider.IsCustom && provider.RequiresKey && strings.TrimSpace(provider.APIKey) == "" && !hasAccount {
+		return nil, fmt.Errorf("提供商 %s 尚未配置 API Key 或登录账号", provider.Name)
 	}
 	if strings.TrimSpace(targetLang) == "" {
 		targetLang = "简体中文"
@@ -413,10 +420,17 @@ func callAIProviderChat(ctx context.Context, p AIProvider, modelID, systemPrompt
 			return "", err
 		}
 		req.Header.Set("Content-Type", "application/json")
+		reqClient := client
 		if k := strings.TrimSpace(p.APIKey); k != "" {
 			req.Header.Set("Authorization", "Bearer "+k)
+		} else if p.ID == "deepseek" && strings.TrimSpace(p.AccountToken) != "" {
+			if !isStrictDeepSeekInferenceOrigin(endpoint) {
+				return "", fmt.Errorf("安全策略：DeepSeek 账号令牌仅允许发送至官方 %s", deepseekInferenceOrigin)
+			}
+			req.Header.Set(deepseekTokenHeader, strings.TrimSpace(p.AccountToken))
+			reqClient = newStrictDeepSeekHTTPClient(35 * time.Second)
 		}
-		resp, err := client.Do(req)
+		resp, err := reqClient.Do(req)
 		if err != nil {
 			return "", err
 		}

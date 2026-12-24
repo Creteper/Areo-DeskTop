@@ -272,6 +272,8 @@ func (s *Store) load() error {
 	loaded.Settings.AIProviders = mergeDefaultAIProviders(loaded.Settings.AIProviders)
 	for i := range loaded.Settings.AIProviders {
 		loaded.Settings.AIProviders[i].APIKey = decryptLocalSecret(loaded.Settings.AIProviders[i].APIKey)
+		loaded.Settings.AIProviders[i].AccountToken = decryptLocalSecret(loaded.Settings.AIProviders[i].AccountToken)
+		loaded.Settings.AIProviders[i].AccountLoggedIn = loaded.Settings.AIProviders[i].AccountToken != ""
 	}
 	if loaded.Settings.TranslateTargetLang == "" {
 		loaded.Settings.TranslateTargetLang = "简体中文"
@@ -326,6 +328,9 @@ func (s *Store) saveLocked() error {
 		for i := range encProviders {
 			if encProviders[i].APIKey != "" {
 				encProviders[i].APIKey = encryptLocalSecret(encProviders[i].APIKey)
+			}
+			if encProviders[i].AccountToken != "" {
+				encProviders[i].AccountToken = encryptLocalSecret(encProviders[i].AccountToken)
 			}
 		}
 		diskState.Settings.AIProviders = encProviders
@@ -385,11 +390,27 @@ func (s *Store) Snapshot() AppState {
 	today := time.Now().Format("2006-01-02")
 	s.ensureLogLocked(today)
 
-	// Deep copy via JSON to ensure safe concurrency
+	// Deep copy via JSON to ensure safe concurrency; scrub raw AccountToken so frontend JS never receives it.
 	raw, _ := json.Marshal(s.state)
 	var cp AppState
 	_ = json.Unmarshal(raw, &cp)
+	for i := range cp.Settings.AIProviders {
+		cp.Settings.AIProviders[i].AccountLoggedIn = cp.Settings.AIProviders[i].AccountToken != ""
+		cp.Settings.AIProviders[i].AccountToken = ""
+	}
 	return cp
+}
+
+// GetProviderAccountToken reads the decrypted account token directly in Go memory (never exposed to JS).
+func (s *Store) GetProviderAccountToken(providerID string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.state.Settings.AIProviders {
+		if p.ID == providerID {
+			return p.AccountToken
+		}
+	}
+	return ""
 }
 
 func (s *Store) Update(fn func(state *AppState) error) (AppState, error) {
@@ -406,5 +427,9 @@ func (s *Store) Update(fn func(state *AppState) error) (AppState, error) {
 	raw, _ := json.Marshal(s.state)
 	var cp AppState
 	_ = json.Unmarshal(raw, &cp)
+	for i := range cp.Settings.AIProviders {
+		cp.Settings.AIProviders[i].AccountLoggedIn = cp.Settings.AIProviders[i].AccountToken != ""
+		cp.Settings.AIProviders[i].AccountToken = ""
+	}
 	return cp, nil
 }

@@ -15,13 +15,22 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Loader2,
+  LogIn,
+  LogOut,
   Plus,
   RefreshCw,
   Server,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import {
+  CancelDeepSeekLogin,
+  LogoutDeepSeek,
+  StartDeepSeekLogin,
+} from '../../wailsjs/go/main/App';
 import { main } from '../../wailsjs/go/models';
-import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
+import { BrowserOpenURL, EventsOn } from '../../wailsjs/runtime/runtime';
 
 interface AIProvidersPanelProps {
   providers: main.AIProvider[];
@@ -43,6 +52,33 @@ export const AIProvidersPanel: React.FC<AIProvidersPanelProps> = ({
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [fetchedCount, setFetchedCount] = useState<number | null>(null);
+  const [dsLoginStatus, setDsLoginStatus] = useState<
+    'idle' | 'waiting' | 'exchanging' | 'error'
+  >('idle');
+  const [dsLoginMsg, setDsLoginMsg] = useState('');
+
+  useEffect(() => {
+    const off = EventsOn(
+      'areo:deepseek-auth',
+      (ev: { status?: string; message?: string }) => {
+        if (!ev?.status) return;
+        if (ev.status === 'waiting') {
+          setDsLoginStatus('waiting');
+          setDsLoginMsg(ev.message || '');
+        } else if (ev.status === 'exchanging') {
+          setDsLoginStatus('exchanging');
+          setDsLoginMsg('');
+        } else if (ev.status === 'success' || ev.status === 'cancelled') {
+          setDsLoginStatus('idle');
+          setDsLoginMsg('');
+        } else if (ev.status === 'error') {
+          setDsLoginStatus('error');
+          setDsLoginMsg(ev.message || '登录失败');
+        }
+      }
+    );
+    return () => off();
+  }, []);
 
   // Add Custom Provider Modal state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -133,6 +169,7 @@ export const AIProvidersPanel: React.FC<AIProvidersPanelProps> = ({
   const isProviderReady = (p: main.AIProvider) => {
     if (p.isCustom) return Boolean(p.baseUrl?.trim());
     if (!p.requiresKey) return Boolean(p.baseUrl?.trim());
+    if (p.id === 'deepseek' && p.accountLoggedIn) return true;
     return Boolean(p.apiKey?.trim());
   };
 
@@ -187,7 +224,15 @@ export const AIProvidersPanel: React.FC<AIProvidersPanelProps> = ({
                     color={ready ? 'success' : 'default'}
                     className="h-5 shrink-0 px-1.5 text-[10px]"
                   >
-                    {p.isCustom ? '自定义' : !p.requiresKey ? '本地' : ready ? '已配置' : '未配置'}
+                    {p.isCustom
+                      ? '自定义'
+                      : !p.requiresKey
+                      ? '本地'
+                      : p.id === 'deepseek' && p.accountLoggedIn
+                      ? '已登录'
+                      : ready
+                      ? '已配置'
+                      : '未配置'}
                   </Chip>
                 </button>
               );
@@ -262,6 +307,87 @@ export const AIProvidersPanel: React.FC<AIProvidersPanelProps> = ({
                       </Select.Popover>
                     </Select>
                   </div>
+                </div>
+              )}
+
+              {/* Official DeepSeek Harness PKCE Browser Sign-In Row */}
+              {selectedProvider.id === 'deepseek' && (
+                <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface-secondary px-4 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <ShieldCheck
+                        size={16}
+                        className={
+                          selectedProvider.accountLoggedIn ? 'text-emerald-400' : 'text-accent'
+                        }
+                      />
+                      <span className="text-sm font-medium text-foreground">
+                        {selectedProvider.accountLoggedIn
+                          ? selectedProvider.accountLabel || 'DeepSeek 账号'
+                          : 'DeepSeek 账号登录'}
+                      </span>
+                      {selectedProvider.accountLoggedIn && (
+                        <Chip size="sm" variant="soft" color="success" className="h-5 text-[10.5px]">
+                          已登录
+                        </Chip>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {selectedProvider.accountLoggedIn ? (
+                        <Button
+                          size="sm"
+                          variant="danger-soft"
+                          onPress={async () => {
+                            await LogoutDeepSeek();
+                          }}
+                        >
+                          <LogOut size={13} />
+                          <span>退出登录</span>
+                        </Button>
+                      ) : dsLoginStatus === 'waiting' || dsLoginStatus === 'exchanging' ? (
+                        <>
+                          <Button size="sm" variant="secondary" isDisabled>
+                            <Loader2 size={13} className="animate-spin" />
+                            <span>
+                              {dsLoginStatus === 'exchanging' ? '验证中...' : '等待授权...'}
+                            </span>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onPress={() => {
+                              void CancelDeepSeekLogin();
+                              setDsLoginStatus('idle');
+                            }}
+                          >
+                            取消
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onPress={async () => {
+                            setDsLoginMsg('');
+                            setDsLoginStatus('waiting');
+                            try {
+                              await StartDeepSeekLogin();
+                            } catch (err) {
+                              setDsLoginStatus('error');
+                              setDsLoginMsg(String(err));
+                            }
+                          }}
+                        >
+                          <LogIn size={13} />
+                          <span>登录 DeepSeek</span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {dsLoginStatus === 'error' && dsLoginMsg && (
+                    <div className="text-xs text-danger">{dsLoginMsg}</div>
+                  )}
                 </div>
               )}
 

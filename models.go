@@ -141,13 +141,16 @@ type OCRWord struct {
 }
 
 type AIProvider struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Protocol    string `json:"protocol"` // "openai" | "anthropic" | "gemini" | "ollama"
-	BaseURL     string `json:"baseUrl"`
-	APIKey      string `json:"apiKey"`
-	IsCustom    bool   `json:"isCustom"`
-	RequiresKey bool   `json:"requiresKey"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Protocol        string `json:"protocol"` // "openai" | "anthropic" | "gemini" | "ollama"
+	BaseURL         string `json:"baseUrl"`
+	APIKey          string `json:"apiKey"`
+	IsCustom        bool   `json:"isCustom"`
+	RequiresKey     bool   `json:"requiresKey"`
+	AccountLoggedIn bool   `json:"accountLoggedIn,omitempty"`
+	AccountLabel    string `json:"accountLabel,omitempty"`
+	AccountToken    string `json:"accountToken,omitempty"` // DPAPI-encrypted on disk, scrubbed before sending to frontend
 }
 
 type AIModelOption struct {

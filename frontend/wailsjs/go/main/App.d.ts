@@ -8,6 +8,8 @@ export function AddTimelineItem(arg1:string,arg2:string,arg3:string,arg4:string)
 
 export function AddTodo(arg1:string,arg2:string,arg3:string):Promise<main.AppState>;
 
+export function CancelDeepSeekLogin():Promise<void>;
+
 export function CloseLauncher():Promise<void>;
 
 export function CloseOCRView():Promise<void>;
@@ -41,6 +43,8 @@ export function GetAppState():Promise<main.AppState>;
 export function GetRuntimeStatus():Promise<main.RuntimeStatus>;
 
 export function HideToTray():Promise<void>;
+
+export function LogoutDeepSeek():Promise<main.AppState>;
 
 export function MinimizeWindow():Promise<void>;
 
@@ -79,6 +83,8 @@ export function SkipCurrentBlock(arg1:string):Promise<main.AppState>;
 export function SnapPillTo(arg1:string):Promise<void>;
 
 export function SnoozePopup(arg1:number):Promise<void>;
+
+export function StartDeepSeekLogin():Promise<void>;
 
 export function ToggleBlockCompleted(arg1:string,arg2:string):Promise<main.AppState>;
 

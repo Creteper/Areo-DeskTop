@@ -28,6 +28,9 @@ export namespace main {
 	    apiKey: string;
 	    isCustom: boolean;
 	    requiresKey: boolean;
+	    accountLoggedIn?: boolean;
+	    accountLabel?: string;
+	    accountToken?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AIProvider(source);
@@ -42,6 +45,9 @@ export namespace main {
 	        this.apiKey = source["apiKey"];
 	        this.isCustom = source["isCustom"];
 	        this.requiresKey = source["requiresKey"];
+	        this.accountLoggedIn = source["accountLoggedIn"];
+	        this.accountLabel = source["accountLabel"];
+	        this.accountToken = source["accountToken"];
 	    }
 	}
 	export class AppSettings {

@@ -25,6 +25,7 @@ type App struct {
 	tray                *TrayManager
 	launcher            *LauncherEngine
 	launcherBridge      *LauncherBridge
+	deepseekOAuth       *DeepSeekOAuthManager
 	startedInBackground bool
 	openSettingsOnStart bool
 
@@ -57,6 +58,7 @@ type App struct {
 func NewApp(startedInBackground bool) *App {
 	return &App{
 		startedInBackground: startedInBackground,
+		deepseekOAuth:       &DeepSeekOAuthManager{},
 		windowMode:          "dashboard",
 		pillDock:            "top-center",
 		pillCollapsed:       false,
@@ -1072,6 +1074,20 @@ func (a *App) SaveSettings(settings AppSettings) (AppState, error) {
 		go a.launcherBridge.SyncConfig(settings)
 	}
 	return a.ensureStore().Update(func(state *AppState) error {
+		// Preserve server-only AccountToken/AccountLoggedIn/AccountLabel (scrubbed in frontend snapshots)
+		prevTokens := make(map[string]AIProvider, len(state.Settings.AIProviders))
+		for _, p := range state.Settings.AIProviders {
+			prevTokens[p.ID] = p
+		}
+		for i := range settings.AIProviders {
+			if prev, ok := prevTokens[settings.AIProviders[i].ID]; ok {
+				settings.AIProviders[i].AccountToken = prev.AccountToken
+				settings.AIProviders[i].AccountLoggedIn = prev.AccountToken != ""
+				if settings.AIProviders[i].AccountLabel == "" {
+					settings.AIProviders[i].AccountLabel = prev.AccountLabel
+				}
+			}
+		}
 		state.Settings = settings
 		return nil
 	})
@@ -1617,12 +1633,83 @@ func (a *App) TriggerScreenshot() {
 
 func (a *App) FetchAllAIModels() []AIModelOption {
 	state := a.ensureStore().Snapshot()
+	// Inject server-side decrypted DeepSeek account token strictly in Go memory
+	for i := range state.Settings.AIProviders {
+		if tok := a.ensureStore().GetProviderAccountToken(state.Settings.AIProviders[i].ID); tok != "" {
+			state.Settings.AIProviders[i].AccountToken = tok
+			state.Settings.AIProviders[i].AccountLoggedIn = true
+		}
+	}
 	return FetchAllAIModels(state.Settings.AIProviders)
+}
+
+func (a *App) StartDeepSeekLogin() error {
+	if a.deepseekOAuth == nil {
+		a.deepseekOAuth = &DeepSeekOAuthManager{}
+	}
+	return a.deepseekOAuth.StartLogin(
+		"",
+		func(ev DeepSeekAuthEvent) {
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "areo:deepseek-auth", ev)
+			}
+		},
+		func(token string, label string) {
+			updated, err := a.ensureStore().Update(func(state *AppState) error {
+				state.Settings.AIProviders = mergeDefaultAIProviders(state.Settings.AIProviders)
+				for i := range state.Settings.AIProviders {
+					if state.Settings.AIProviders[i].ID == "deepseek" {
+						state.Settings.AIProviders[i].AccountToken = token
+						state.Settings.AIProviders[i].AccountLoggedIn = true
+						state.Settings.AIProviders[i].AccountLabel = label
+						break
+					}
+				}
+				return nil
+			})
+			if err == nil && a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "areo:state-updated", updated)
+			}
+		},
+	)
+}
+
+func (a *App) CancelDeepSeekLogin() {
+	if a.deepseekOAuth != nil {
+		a.deepseekOAuth.Cancel()
+	}
+}
+
+func (a *App) LogoutDeepSeek() (AppState, error) {
+	if a.deepseekOAuth != nil {
+		a.deepseekOAuth.Cancel()
+	}
+	oldToken := a.ensureStore().GetProviderAccountToken("deepseek")
+	updated, err := a.ensureStore().Update(func(state *AppState) error {
+		for i := range state.Settings.AIProviders {
+			if state.Settings.AIProviders[i].ID == "deepseek" {
+				state.Settings.AIProviders[i].AccountToken = ""
+				state.Settings.AIProviders[i].AccountLoggedIn = false
+				state.Settings.AIProviders[i].AccountLabel = ""
+				break
+			}
+		}
+		return nil
+	})
+	if oldToken != "" {
+		RevokeDeepSeekToken(oldToken)
+	}
+	if err == nil && a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, "areo:state-updated", updated)
+	}
+	return updated, err
 }
 
 func (a *App) findTranslateProvider(settings AppSettings) (AIProvider, bool) {
 	for _, p := range settings.AIProviders {
 		if p.ID == settings.TranslateProviderID {
+			p.AccountToken = a.ensureStore().GetProviderAccountToken(p.ID)
+			p.AccountLoggedIn = p.AccountToken != ""
 			return p, true
 		}
 	}
