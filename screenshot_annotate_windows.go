@@ -97,6 +97,7 @@ func (s *screenshotSession) commitTextInput() {
 		_, _, _ = procGetWindowTextW.Call(s.editHwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 		txt := strings.TrimSpace(syscall.UTF16ToString(buf))
 		if txt != "" {
+			tw, th := measureAnnotationText(s.memDC, txt, s.sizeLevel, s.dpiScale)
 			s.annotations = append(s.annotations, ssAnnotation{
 				tool:      toolText,
 				color:     s.activeColor,
@@ -104,7 +105,10 @@ func (s *screenshotSession) commitTextInput() {
 				x0:        s.editX + s.dp(3),
 				y0:        s.editY + s.dp(2),
 				text:      txt,
+				textW:     tw,
+				textH:     th,
 			})
+			s.selectedAnnIdx = len(s.annotations) - 1
 		}
 	}
 	_, _, _ = procDestroyWindow.Call(s.editHwnd)
@@ -167,6 +171,355 @@ type ssAnnotation struct {
 	x1, y1    int // screen coordinates
 	points    []ssPoint
 	text      string
+	textW     int // measured physical pixel width for text hit-testing & dashed box
+	textH     int // measured physical pixel height
+}
+
+type ssAnnHandle int
+
+const (
+	annHandleNone ssAnnHandle = iota
+	annHandleMove
+	annHandleTL
+	annHandleTR
+	annHandleBL
+	annHandleBR
+	annHandleArrowStart
+	annHandleArrowEnd
+)
+
+const dtCalcRect = 0x00000400
+
+func measureAnnotationText(hdc uintptr, text string, sizeLevel int, dpiScale float64) (int, int) {
+	if hdc == 0 || text == "" {
+		return int(math.Round(40 * dpiScale)), int(math.Round(24 * dpiScale))
+	}
+	font := createUIFont(textFontSizeForLevel(sizeLevel, dpiScale), 600, "Microsoft YaHei UI")
+	if font == 0 {
+		return int(math.Round(40 * dpiScale)), int(math.Round(24 * dpiScale))
+	}
+	defer procDeleteObject.Call(font)
+	oldFont, _, _ := procSelectObject.Call(hdc, font)
+	defer procSelectObject.Call(hdc, oldFont)
+
+	var rc WinRect
+	utf16, _ := syscall.UTF16FromString(text)
+	if len(utf16) > 1 {
+		_, _, _ = procDrawTextW.Call(
+			hdc,
+			uintptr(unsafe.Pointer(&utf16[0])),
+			uintptr(len(utf16)-1),
+			uintptr(unsafe.Pointer(&rc)),
+			dtCalcRect|dtSingleLine|dtNoPrefix,
+		)
+	}
+	w := rc.Width()
+	h := rc.Height()
+	if w < 12 {
+		w = int(math.Round(24 * dpiScale))
+	}
+	if h < 12 {
+		h = int(math.Round(24 * dpiScale))
+	}
+	return w, h
+}
+
+func (a ssAnnotation) bounds() WinRect {
+	switch a.tool {
+	case toolText:
+		w := a.textW
+		h := a.textH
+		if w <= 0 {
+			w = 60
+		}
+		if h <= 0 {
+			h = 28
+		}
+		return WinRect{Left: int32(a.x0), Top: int32(a.y0), Right: int32(a.x0 + w), Bottom: int32(a.y0 + h)}
+	case toolPen:
+		if len(a.points) == 0 {
+			return WinRect{}
+		}
+		minX, maxX := a.points[0].x, a.points[0].x
+		minY, maxY := a.points[0].y, a.points[0].y
+		for _, p := range a.points[1:] {
+			if p.x < minX {
+				minX = p.x
+			}
+			if p.x > maxX {
+				maxX = p.x
+			}
+			if p.y < minY {
+				minY = p.y
+			}
+			if p.y > maxY {
+				maxY = p.y
+			}
+		}
+		return WinRect{Left: int32(minX), Top: int32(minY), Right: int32(maxX), Bottom: int32(maxY)}
+	default:
+		x0, x1 := a.x0, a.x1
+		y0, y1 := a.y0, a.y1
+		if x0 > x1 {
+			x0, x1 = x1, x0
+		}
+		if y0 > y1 {
+			y0, y1 = y1, y0
+		}
+		return WinRect{Left: int32(x0), Top: int32(y0), Right: int32(x1), Bottom: int32(y1)}
+	}
+}
+
+func distPointToSegment(px, py, x0, y0, x1, y1 float64) float64 {
+	dx, dy := x1-x0, y1-y0
+	l2 := dx*dx + dy*dy
+	if l2 < 1e-6 {
+		return math.Hypot(px-x0, py-y0)
+	}
+	t := clampF(((px-x0)*dx+(py-y0)*dy)/l2, 0, 1)
+	return math.Hypot(px-(x0+t*dx), py-(y0+t*dy))
+}
+
+func (a ssAnnotation) hitTestHandle(sx, sy int, dpiScale float64) ssAnnHandle {
+	rad := 9.0 * dpiScale
+	if a.tool == toolArrow {
+		if math.Hypot(float64(sx-a.x0), float64(sy-a.y0)) <= rad {
+			return annHandleArrowStart
+		}
+		if math.Hypot(float64(sx-a.x1), float64(sy-a.y1)) <= rad {
+			return annHandleArrowEnd
+		}
+		return annHandleNone
+	}
+	if a.tool == toolText {
+		// Text layers are dragged to move; no corner resize handles
+		return annHandleNone
+	}
+	b := a.bounds()
+	pad := int32(math.Round(4 * dpiScale))
+	l, t, r, bt := b.Left-pad, b.Top-pad, b.Right+pad, b.Bottom+pad
+	if math.Hypot(float64(sx-int(l)), float64(sy-int(t))) <= rad {
+		return annHandleTL
+	}
+	if math.Hypot(float64(sx-int(r)), float64(sy-int(t))) <= rad {
+		return annHandleTR
+	}
+	if math.Hypot(float64(sx-int(l)), float64(sy-int(bt))) <= rad {
+		return annHandleBL
+	}
+	if math.Hypot(float64(sx-int(r)), float64(sy-int(bt))) <= rad {
+		return annHandleBR
+	}
+	return annHandleNone
+}
+
+func (a ssAnnotation) hitTestBody(sx, sy int, dpiScale float64, isSelected bool) bool {
+	tol := 9.0 * dpiScale
+	fx, fy := float64(sx), float64(sy)
+	switch a.tool {
+	case toolText:
+		b := a.bounds()
+		pad := int32(math.Round(6 * dpiScale))
+		return sx >= int(b.Left-pad) && sx <= int(b.Right+pad) && sy >= int(b.Top-pad) && sy <= int(b.Bottom+pad)
+	case toolRect:
+		b := a.bounds()
+		l, t, r, bt := float64(b.Left), float64(b.Top), float64(b.Right), float64(b.Bottom)
+		if isSelected && fx >= l && fx <= r && fy >= t && fy <= bt {
+			return true
+		}
+		return distPointToSegment(fx, fy, l, t, r, t) <= tol ||
+			distPointToSegment(fx, fy, r, t, r, bt) <= tol ||
+			distPointToSegment(fx, fy, r, bt, l, bt) <= tol ||
+			distPointToSegment(fx, fy, l, bt, l, t) <= tol
+	case toolEllipse:
+		b := a.bounds()
+		rx := float64(b.Width()) / 2.0
+		ry := float64(b.Height()) / 2.0
+		if rx < 2 || ry < 2 {
+			return false
+		}
+		cx := float64(b.Left) + rx
+		cy := float64(b.Top) + ry
+		nx := (fx - cx) / rx
+		ny := (fy - cy) / ry
+		d := math.Hypot(nx, ny)
+		if isSelected && d <= 1.05 {
+			return true
+		}
+		// Approximate pixel distance from ellipse perimeter
+		approxDist := math.Abs(d-1.0) * math.Min(rx, ry)
+		return approxDist <= tol
+	case toolArrow:
+		return distPointToSegment(fx, fy, float64(a.x0), float64(a.y0), float64(a.x1), float64(a.y1)) <= tol
+	case toolPen:
+		if isSelected {
+			b := a.bounds()
+			pad := int32(math.Round(4 * dpiScale))
+			if sx >= int(b.Left-pad) && sx <= int(b.Right+pad) && sy >= int(b.Top-pad) && sy <= int(b.Bottom+pad) {
+				return true
+			}
+		}
+		if len(a.points) == 1 {
+			return math.Hypot(fx-float64(a.points[0].x), fy-float64(a.points[0].y)) <= tol
+		}
+		for i := 1; i < len(a.points); i++ {
+			if distPointToSegment(fx, fy,
+				float64(a.points[i-1].x), float64(a.points[i-1].y),
+				float64(a.points[i].x), float64(a.points[i].y)) <= tol {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// drawDashedLine renders a crisp WeChat-style dashed selection border line.
+func drawDashedLine(buf []byte, w, h int, clip WinRect, x0, y0, x1, y1 int, dashLen, gapLen int, r, g, b byte) {
+	dx := float64(x1 - x0)
+	dy := float64(y1 - y0)
+	total := math.Hypot(dx, dy)
+	if total < 1 {
+		return
+	}
+	ux, uy := dx/total, dy/total
+	period := dashLen + gapLen
+	for i := 0; i <= int(total); i++ {
+		if i%period < dashLen {
+			px := int(math.Round(float64(x0) + ux*float64(i)))
+			py := int(math.Round(float64(y0) + uy*float64(i)))
+			if px >= int(clip.Left) && px < int(clip.Right) && py >= int(clip.Top) && py < int(clip.Bottom) {
+				blendPixelBGRA(buf, w, h, px, py, r, g, b, 0.9)
+			}
+		}
+	}
+}
+
+// renderSelectedAnnotationChrome draws the WeChat-style dashed frame + circular corner/endpoint handles.
+func renderSelectedAnnotationChrome(buf []byte, w, h int, clip WinRect, offX, offY int, ann ssAnnotation, dpiScale float64) {
+	dash := int(math.Round(5 * dpiScale))
+	gap := int(math.Round(3 * dpiScale))
+	if dash < 3 {
+		dash = 3
+	}
+	if gap < 2 {
+		gap = 2
+	}
+	outerR := 4.8 * dpiScale
+	innerR := 3.4 * dpiScale
+
+	drawHandle := func(hx, hy float64) {
+		drawAAFilledCircle(buf, w, h, hx, hy, outerR, 90, 92, 102, 1)
+		drawAAFilledCircle(buf, w, h, hx, hy, innerR, 255, 255, 255, 1)
+	}
+
+	if ann.tool == toolArrow {
+		drawHandle(float64(ann.x0-offX), float64(ann.y0-offY))
+		drawHandle(float64(ann.x1-offX), float64(ann.y1-offY))
+		return
+	}
+
+	b := ann.bounds()
+	pad := int(math.Round(5 * dpiScale))
+	l := int(b.Left) - offX - pad
+	t := int(b.Top) - offY - pad
+	r := int(b.Right) - offX + pad
+	bt := int(b.Bottom) - offY + pad
+
+	drawDashedLine(buf, w, h, clip, l, t, r, t, dash, gap, 220, 224, 232)
+	drawDashedLine(buf, w, h, clip, r, t, r, bt, dash, gap, 220, 224, 232)
+	drawDashedLine(buf, w, h, clip, r, bt, l, bt, dash, gap, 220, 224, 232)
+	drawDashedLine(buf, w, h, clip, l, bt, l, t, dash, gap, 220, 224, 232)
+
+	// 4 crisp circular corner handles for shapes & pen strokes (and subtle frame for text)
+	if ann.tool != toolText {
+		drawHandle(float64(l), float64(t))
+		drawHandle(float64(r), float64(t))
+		drawHandle(float64(l), float64(bt))
+		drawHandle(float64(r), float64(bt))
+	} else {
+		// Subtle small corner dots on text dashed box (matches WeChat visual cue!)
+		drawHandle(float64(l), float64(t))
+		drawHandle(float64(r), float64(t))
+		drawHandle(float64(l), float64(bt))
+		drawHandle(float64(r), float64(bt))
+	}
+}
+
+func cloneAnnotation(a ssAnnotation) ssAnnotation {
+	cp := a
+	if len(a.points) > 0 {
+		cp.points = make([]ssPoint, len(a.points))
+		copy(cp.points, a.points)
+	}
+	return cp
+}
+
+func translateAnnotation(orig ssAnnotation, dx, dy int) ssAnnotation {
+	out := cloneAnnotation(orig)
+	out.x0 += dx
+	out.y0 += dy
+	out.x1 += dx
+	out.y1 += dy
+	for i := range out.points {
+		out.points[i].x += dx
+		out.points[i].y += dy
+	}
+	return out
+}
+
+func resizeAnnotation(orig ssAnnotation, handle ssAnnHandle, cx, cy int) ssAnnotation {
+	out := cloneAnnotation(orig)
+	if orig.tool == toolArrow {
+		if handle == annHandleArrowStart {
+			out.x0, out.y0 = cx, cy
+		} else if handle == annHandleArrowEnd {
+			out.x1, out.y1 = cx, cy
+		}
+		return out
+	}
+
+	b := orig.bounds()
+	l, t, r, bt := int(b.Left), int(b.Top), int(b.Right), int(b.Bottom)
+	switch handle {
+	case annHandleTL:
+		l, t = cx, cy
+	case annHandleTR:
+		r, t = cx, cy
+	case annHandleBL:
+		l, bt = cx, cy
+	case annHandleBR:
+		r, bt = cx, cy
+	}
+	if l > r {
+		l, r = r, l
+	}
+	if t > bt {
+		t, bt = bt, t
+	}
+	if r-l < 8 {
+		r = l + 8
+	}
+	if bt-t < 8 {
+		bt = t + 8
+	}
+
+	if orig.tool == toolPen && len(orig.points) > 0 {
+		ow := math.Max(1, float64(b.Width()))
+		oh := math.Max(1, float64(b.Height()))
+		nw := float64(r - l)
+		nh := float64(bt - t)
+		for i, p := range orig.points {
+			rx := float64(p.x-int(b.Left)) / ow
+			ry := float64(p.y-int(b.Top)) / oh
+			out.points[i].x = l + int(math.Round(rx*nw))
+			out.points[i].y = t + int(math.Round(ry*nh))
+		}
+		return out
+	}
+
+	out.x0, out.y0, out.x1, out.y1 = l, t, r, bt
+	return out
 }
 
 func strokeHalfWidthForLevel(level int, dpiScale float64) float64 {

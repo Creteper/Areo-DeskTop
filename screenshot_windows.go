@@ -433,6 +433,7 @@ const (
 	ssPhaseMoving                   // Dragging selection body
 	ssPhaseResizing                 // Dragging one of 8 resize handles
 	ssPhaseDrawing                  // Drawing annotation inside selection
+	ssPhaseEditAnn                  // Moving or 4-corner resizing a selected annotation layer
 )
 
 type ssHandle int
@@ -489,16 +490,19 @@ type screenshotSession struct {
 	onOCR          func(pngBytes []byte, w, h int)
 
 	// WeChat-style annotation tools (rect, ellipse, arrow, pen, text)
-	activeTool  ssTool
-	activeColor ssColor
-	sizeLevel   int // 0=S, 1=M, 2=L
-	annotations []ssAnnotation
-	drawingAnn  *ssAnnotation
-	editHwnd    uintptr
-	editFont    uintptr
-	editBrush   uintptr
-	editX       int
-	editY       int
+	activeTool     ssTool
+	activeColor    ssColor
+	sizeLevel      int // 0=S, 1=M, 2=L
+	annotations    []ssAnnotation
+	drawingAnn     *ssAnnotation
+	selectedAnnIdx int
+	editAnnHandle  ssAnnHandle
+	editAnnOrig    ssAnnotation
+	editHwnd       uintptr
+	editFont       uintptr
+	editBrush      uintptr
+	editX          int
+	editY          int
 }
 
 var (
@@ -684,7 +688,7 @@ func (s *screenshotSession) computeToolbarLayout() {
 	s.toolbarBtns = nil
 	s.subBarBtns = nil
 	s.subBarRect = WinRect{}
-	if s.phase != ssPhaseSelected && s.phase != ssPhaseDrawing {
+	if s.phase != ssPhaseSelected && s.phase != ssPhaseDrawing && s.phase != ssPhaseEditAnn {
 		s.toolbarRect = WinRect{}
 		return
 	}
@@ -805,26 +809,67 @@ func (s *screenshotSession) setCursorForPoint(sx, sy int) {
 	if s.phase == ssPhaseSelected {
 		if ptInRect(sx, sy, s.toolbarRect) || (s.subBarRect.Width() > 0 && ptInRect(sx, sy, s.subBarRect)) {
 			id = idcHand
-		} else if s.activeTool != toolNone && ptInRect(sx, sy, s.selRect) {
-			id = idcCross
 		} else {
-			switch s.hitTestHandle(sx, sy) {
-			case handleTL, handleBR:
-				id = idcSizeNWSE
-			case handleTR, handleBL:
-				id = idcSizeNESW
-			case handleL, handleR:
-				id = idcSizeWE
-			case handleT, handleB:
-				id = idcSizeNS
-			case handleBody:
-				id = idcSizeAll
-			default:
-				id = idcArrow
+			// Check selected annotation corner/endpoint handles first
+			if s.selectedAnnIdx >= 0 && s.selectedAnnIdx < len(s.annotations) {
+				ah := s.annotations[s.selectedAnnIdx].hitTestHandle(sx, sy, s.dpiScale)
+				switch ah {
+				case annHandleTL, annHandleBR:
+					id = idcSizeNWSE
+				case annHandleTR, annHandleBL:
+					id = idcSizeNESW
+				case annHandleArrowStart, annHandleArrowEnd:
+					id = idcSizeAll
+				}
+				if ah != annHandleNone {
+					hCur, _, _ := procLoadCursorW.Call(0, id)
+					if hCur != 0 {
+						_, _, _ = procSetCursor.Call(hCur)
+					}
+					return
+				}
+			}
+			// Check hovering any annotation layer body (shows move cursor!)
+			hitLayer := false
+			for i := len(s.annotations) - 1; i >= 0; i-- {
+				if s.annotations[i].hitTestBody(sx, sy, s.dpiScale, i == s.selectedAnnIdx) {
+					id = idcSizeAll
+					hitLayer = true
+					break
+				}
+			}
+			if !hitLayer {
+				if s.activeTool != toolNone && ptInRect(sx, sy, s.selRect) {
+					id = idcCross
+				} else {
+					switch s.hitTestHandle(sx, sy) {
+					case handleTL, handleBR:
+						id = idcSizeNWSE
+					case handleTR, handleBL:
+						id = idcSizeNESW
+					case handleL, handleR:
+						id = idcSizeWE
+					case handleT, handleB:
+						id = idcSizeNS
+					case handleBody:
+						id = idcSizeAll
+					default:
+						id = idcArrow
+					}
+				}
 			}
 		}
-	} else if s.phase == ssPhaseMoving {
+	} else if s.phase == ssPhaseMoving || (s.phase == ssPhaseEditAnn && s.editAnnHandle == annHandleMove) {
 		id = idcSizeAll
+	} else if s.phase == ssPhaseEditAnn {
+		switch s.editAnnHandle {
+		case annHandleTL, annHandleBR:
+			id = idcSizeNWSE
+		case annHandleTR, annHandleBL:
+			id = idcSizeNESW
+		default:
+			id = idcSizeAll
+		}
 	}
 	hCur, _, _ := procLoadCursorW.Call(0, id)
 	if hCur != 0 {
@@ -1042,6 +1087,9 @@ func (s *screenshotSession) renderFrame() {
 				renderAnnotationText(s.memDC, clip, s.snap.originX, s.snap.originY, ann, s.dpiScale)
 			}
 			_, _, _ = procGdiFlush.Call()
+			if s.selectedAnnIdx >= 0 && s.selectedAnnIdx < len(s.annotations) && s.phase != ssPhaseDrawing {
+				renderSelectedAnnotationChrome(buf, w, h, clip, s.snap.originX, s.snap.originY, s.annotations[s.selectedAnnIdx], s.dpiScale)
+			}
 		}
 
 		// 3. Crisp DPI-scaled accent blue border (#007AFF)
@@ -1106,7 +1154,7 @@ func (s *screenshotSession) renderFrame() {
 	}
 
 	// 6. Floating WeChat-style DPI-scaled icon toolbar when selection is locked
-	if (s.phase == ssPhaseSelected || s.phase == ssPhaseDrawing) && s.toolbarRect.Width() > 0 {
+	if (s.phase == ssPhaseSelected || s.phase == ssPhaseDrawing || s.phase == ssPhaseEditAnn) && s.toolbarRect.Width() > 0 {
 		tx := int(s.toolbarRect.Left) - s.snap.originX
 		ty := int(s.toolbarRect.Top) - s.snap.originY
 		tw := s.toolbarRect.Width()
@@ -1584,6 +1632,16 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 			}
 			s.selRect = WinRect{Left: int32(nl), Top: int32(nt), Right: int32(nl + rw), Bottom: int32(nt + rh)}
 			s.computeToolbarLayout()
+		case ssPhaseEditAnn:
+			if s.selectedAnnIdx >= 0 && s.selectedAnnIdx < len(s.annotations) {
+				if s.editAnnHandle == annHandleMove {
+					dx := cx - s.dragStartX
+					dy := cy - s.dragStartY
+					s.annotations[s.selectedAnnIdx] = translateAnnotation(s.editAnnOrig, dx, dy)
+				} else {
+					s.annotations[s.selectedAnnIdx] = resizeAnnotation(s.editAnnOrig, s.editAnnHandle, cx, cy)
+				}
+			}
 		case ssPhaseDrawing:
 			if s.drawingAnn != nil {
 				if s.drawingAnn.tool == toolPen {
@@ -1651,10 +1709,21 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 				if ptInRect(cx, cy, sb.rect) {
 					if len(sb.id) == 6 && sb.id[:5] == "size:" {
 						s.sizeLevel = int(sb.id[5] - '0')
+						if s.selectedAnnIdx >= 0 && s.selectedAnnIdx < len(s.annotations) {
+							s.annotations[s.selectedAnnIdx].sizeLevel = s.sizeLevel
+							if s.annotations[s.selectedAnnIdx].tool == toolText {
+								tw, th := measureAnnotationText(s.memDC, s.annotations[s.selectedAnnIdx].text, s.sizeLevel, s.dpiScale)
+								s.annotations[s.selectedAnnIdx].textW = tw
+								s.annotations[s.selectedAnnIdx].textH = th
+							}
+						}
 					} else if len(sb.id) == 7 && sb.id[:6] == "color:" {
 						idx := int(sb.id[6] - '0')
 						if idx >= 0 && idx < len(ssPalette) {
 							s.activeColor = ssPalette[idx]
+							if s.selectedAnnIdx >= 0 && s.selectedAnnIdx < len(s.annotations) {
+								s.annotations[s.selectedAnnIdx].color = s.activeColor
+							}
 						}
 					}
 					s.renderFrame()
@@ -1689,9 +1758,13 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 					case "undo":
 						if len(s.annotations) > 0 {
 							s.annotations = s.annotations[:len(s.annotations)-1]
+							if s.selectedAnnIdx >= len(s.annotations) {
+								s.selectedAnnIdx = -1
+							}
 							s.renderFrame()
 						} else {
 							s.activeTool = toolNone
+							s.selectedAnnIdx = -1
 							s.phase = ssPhaseHover
 							s.selRect = WinRect{}
 							s.toolbarRect = WinRect{}
@@ -1719,12 +1792,40 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 			// If user was typing text, clicking outside commits the text annotation first
 			if s.editHwnd != 0 {
 				s.commitTextInput()
-				if s.activeTool != toolText {
+				return 0
+			}
+
+			// 1. Check 4-corner / endpoint handles of currently selected annotation layer
+			if s.selectedAnnIdx >= 0 && s.selectedAnnIdx < len(s.annotations) {
+				if ah := s.annotations[s.selectedAnnIdx].hitTestHandle(cx, cy, s.dpiScale); ah != annHandleNone {
+					s.editAnnHandle = ah
+					s.editAnnOrig = cloneAnnotation(s.annotations[s.selectedAnnIdx])
+					s.dragStartX, s.dragStartY = cx, cy
+					s.phase = ssPhaseEditAnn
+					_, _, _ = procSetCapture.Call(hwnd)
+					s.renderFrame()
 					return 0
 				}
 			}
 
-			// If a drawing/text tool is active and click is inside selection, draw/annotate!
+			// 2. Check clicking any existing annotation layer body (topmost first) -> select & drag-move!
+			for i := len(s.annotations) - 1; i >= 0; i-- {
+				if s.annotations[i].hitTestBody(cx, cy, s.dpiScale, i == s.selectedAnnIdx) {
+					s.selectedAnnIdx = i
+					s.editAnnHandle = annHandleMove
+					s.editAnnOrig = cloneAnnotation(s.annotations[i])
+					s.dragStartX, s.dragStartY = cx, cy
+					s.phase = ssPhaseEditAnn
+					_, _, _ = procSetCapture.Call(hwnd)
+					s.renderFrame()
+					return 0
+				}
+			}
+
+			// Clicked empty area -> deselect any previously selected annotation layer
+			s.selectedAnnIdx = -1
+
+			// 3. If a drawing/text tool is active and click is inside selection, draw/annotate!
 			if s.activeTool != toolNone && ptInRect(cx, cy, s.selRect) {
 				if s.activeTool == toolText {
 					s.startTextInput(cx, cy)
@@ -1786,12 +1887,17 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 				s.phase = ssPhaseHover
 			}
 			s.renderFrame()
+		} else if s.phase == ssPhaseEditAnn {
+			s.editAnnHandle = annHandleNone
+			s.phase = ssPhaseSelected
+			s.renderFrame()
 		} else if s.phase == ssPhaseDrawing {
 			if s.drawingAnn != nil {
 				ann := *s.drawingAnn
 				s.drawingAnn = nil
 				if ann.tool == toolPen || math.Abs(float64(ann.x1-ann.x0)) >= 3 || math.Abs(float64(ann.y1-ann.y0)) >= 3 {
 					s.annotations = append(s.annotations, ann)
+					s.selectedAnnIdx = len(s.annotations) - 1
 				}
 			}
 			s.phase = ssPhaseSelected
@@ -1864,9 +1970,18 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 			if s.phase == ssPhaseSelected {
 				s.finishOCR()
 			}
+		case 0x2E, 0x08: // VK_DELETE or VK_BACK deletes selected annotation layer
+			if s.phase == ssPhaseSelected && s.editHwnd == 0 && s.selectedAnnIdx >= 0 && s.selectedAnnIdx < len(s.annotations) {
+				s.annotations = append(s.annotations[:s.selectedAnnIdx], s.annotations[s.selectedAnnIdx+1:]...)
+				s.selectedAnnIdx = -1
+				s.renderFrame()
+			}
 		case 'Z':
 			if ctrlDown() && s.phase == ssPhaseSelected && len(s.annotations) > 0 {
 				s.annotations = s.annotations[:len(s.annotations)-1]
+				if s.selectedAnnIdx >= len(s.annotations) {
+					s.selectedAnnIdx = -1
+				}
 				s.renderFrame()
 			}
 		case 'S':
@@ -2103,13 +2218,14 @@ func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
 			fontDim:   fontDim,
 			fontBtn:   fontBtn,
 			fontLoupe: fontLoupe,
-			dpiScale:    dpiScale,
-			phase:       ssPhaseHover,
-			cursorX:     cx,
-			cursorY:     cy,
-			onOCR:       onOCR,
-			activeColor: ssPalette[0], // WeChat signature red default
-			sizeLevel:   1,            // Medium stroke default
+			dpiScale:       dpiScale,
+			phase:          ssPhaseHover,
+			cursorX:        cx,
+			cursorY:        cy,
+			onOCR:          onOCR,
+			activeColor:    ssPalette[0], // WeChat signature red default
+			sizeLevel:      1,            // Medium stroke default
+			selectedAnnIdx: -1,
 		}
 		session.hoverRect = session.findAutoWindowRect(cx, cy)
 		activeScreenshot = session
