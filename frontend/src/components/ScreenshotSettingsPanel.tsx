@@ -65,7 +65,7 @@ export const ScreenshotSettingsPanel: React.FC<ScreenshotSettingsPanelProps> = (
   const disabledKeys = useMemo(() => {
     return models
       .filter((m) => m.disabled)
-      .map((m) => `${m.providerId}::${m.modelId}`);
+      .map((m) => `${m.providerId}::${m.modelId || '__disabled__'}`);
   }, [models]);
 
   return (
@@ -198,22 +198,29 @@ export const ScreenshotSettingsPanel: React.FC<ScreenshotSettingsPanelProps> = (
               <Select.Popover>
                 <ListBox className="max-h-[300px] overflow-y-auto">
                   {models.map((m) => {
-                    const key = `${m.providerId}::${m.modelId}`;
+                    const key = `${m.providerId}::${m.modelId || '__disabled__'}`;
+                    const label = m.modelId
+                      ? `${m.providerName} / ${m.modelId}`
+                      : `${m.providerName}（${m.reason || '未配置 Key'}）`;
                     return (
                       <ListBox.Item
                         key={key}
                         id={key}
-                        textValue={`${m.providerName} / ${m.modelId}`}
+                        textValue={label}
                         isDisabled={m.disabled}
                       >
                         <div className="flex w-full items-center justify-between gap-2">
-                          <span className="truncate text-xs">
-                            <span className="text-muted">{m.providerName}</span>
-                            <span className="mx-1 text-zinc-600">/</span>
-                            <span className={m.disabled ? 'text-zinc-500' : 'text-foreground'}>
-                              {m.modelId}
+                          {m.modelId ? (
+                            <span className="truncate text-xs">
+                              <span className="text-muted">{m.providerName}</span>
+                              <span className="mx-1 text-zinc-600">/</span>
+                              <span className={m.disabled ? 'text-zinc-500' : 'text-foreground'}>
+                                {m.modelId}
+                              </span>
                             </span>
-                          </span>
+                          ) : (
+                            <span className="truncate text-xs text-zinc-500">{m.providerName}</span>
+                          )}
                           {m.disabled && (
                             <span className="shrink-0 text-[10px] text-zinc-500">
                               {m.reason || '未配置 Key'}

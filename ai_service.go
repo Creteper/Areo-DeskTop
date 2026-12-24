@@ -13,37 +13,19 @@ import (
 	"time"
 )
 
-func fallbackModelsForProvider(p AIProvider) []string {
-	switch p.ID {
-	case "openai":
-		return []string{"gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"}
-	case "anthropic":
-		return []string{"claude-3-5-haiku-latest", "claude-3-5-sonnet-latest", "claude-3-7-sonnet-latest"}
-	case "gemini":
-		return []string{"gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash"}
-	case "deepseek":
-		return []string{"deepseek-chat", "deepseek-reasoner"}
-	default:
-		return nil
-	}
-}
-
 func fetchModelsForProvider(ctx context.Context, p AIProvider) []AIModelOption {
 	hasAccount := p.ID == "deepseek" && (p.AccountLoggedIn || strings.TrimSpace(p.AccountToken) != "")
 	keyMissing := !p.IsCustom && p.RequiresKey && strings.TrimSpace(p.APIKey) == "" && !hasAccount
 	if keyMissing {
-		fb := fallbackModelsForProvider(p)
-		out := make([]AIModelOption, 0, len(fb))
-		for _, m := range fb {
-			out = append(out, AIModelOption{
+		return []AIModelOption{
+			{
 				ProviderID:   p.ID,
 				ProviderName: p.Name,
-				ModelID:      m,
+				ModelID:      "",
 				Disabled:     true,
 				Reason:       "未配置 Key",
-			})
+			},
 		}
-		return out
 	}
 
 	baseURL := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
@@ -174,8 +156,9 @@ func fetchModelsForProvider(ctx context.Context, p AIProvider) []AIModelOption {
 		}
 	}
 
+	// Never display unfetched/hardcoded models: only return models genuinely fetched from the provider.
 	if len(ids) == 0 {
-		ids = fallbackModelsForProvider(p)
+		return nil
 	}
 	sort.Strings(ids)
 
