@@ -30,6 +30,9 @@ var (
 	procEndPaint              = user32.NewProc("EndPaint")
 	procInvalidateRect        = user32.NewProc("InvalidateRect")
 	procDrawTextW             = user32.NewProc("DrawTextW")
+	procSetFocus              = user32.NewProc("SetFocus")
+	procSetTimer              = user32.NewProc("SetTimer")
+	procKillTimer             = user32.NewProc("KillTimer")
 	procCreateFontW           = gdi32.NewProc("CreateFontW")
 	procSetBkMode             = gdi32.NewProc("SetBkMode")
 	procSetTextColor          = gdi32.NewProc("SetTextColor")
@@ -44,8 +47,10 @@ const (
 
 	wmPaint       = 0x000F
 	wmEraseBkgnd  = 0x0014
+	wmTimer       = 0x0113
 	wmLButtonUpEx = 0x0202
 	wmLButtonDbl  = 0x0203
+	ssEscTimerID  = 1
 
 	idcArrow    = 32512
 	idcCross    = 32515
@@ -1510,7 +1515,17 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 		}
 		return 0
 
+	case wmTimer:
+		if s != nil && !s.closing && !s.savingDialog && wParam == ssEscTimerID {
+			st, _, _ := procGetAsyncKeyState.Call(vkEscape)
+			if (st & 0x8000) != 0 {
+				s.cancel()
+			}
+		}
+		return 0
+
 	case wmDestroy:
+		_, _, _ = procKillTimer.Call(hwnd, ssEscTimerID)
 		_, _, _ = procPostQuitMessage.Call(0)
 		return 0
 	}
@@ -1683,8 +1698,28 @@ func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
 			activeScreenshot = nil
 		}()
 
+		// Force keyboard focus onto screenshot overlay (reliable even when triggered via global hotkey)
+		fgHwnd, _, _ := procGetForegroundWindow.Call()
+		fgTID := uintptr(0)
+		if fgHwnd != 0 {
+			fgTID, _, _ = procGetWindowThreadProcessId.Call(fgHwnd, 0)
+		}
+		curTID, _, _ := procGetCurrentThreadId.Call()
+		attached := false
+		if fgTID != 0 && curTID != 0 && fgTID != curTID {
+			okAttach, _, _ := procAttachThreadInput.Call(curTID, fgTID, 1)
+			attached = okAttach != 0
+		}
 		_, _, _ = procAllowSetForegroundWindow.Call(^uintptr(0))
+		_, _, _ = procBringWindowToTop.Call(hwnd)
 		_, _, _ = procSetForegroundWindow.Call(hwnd)
+		_, _, _ = procSetActiveWindow.Call(hwnd)
+		_, _, _ = procSetFocus.Call(hwnd)
+		if attached {
+			_, _, _ = procAttachThreadInput.Call(curTID, fgTID, 0)
+		}
+		// 35ms Esc watchdog guarantees Esc exits instantaneously in any phase (even mid-drag)
+		_, _, _ = procSetTimer.Call(hwnd, ssEscTimerID, 35, 0)
 		session.setCursorForPoint(cx, cy)
 		session.renderFrame()
 
