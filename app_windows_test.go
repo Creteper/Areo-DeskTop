@@ -12,6 +12,12 @@ func TestWindowsSpecificLauncherFeatures(t *testing.T) {
 	if mods, vk := parseLauncherHotkey("Ctrl+Shift+F5"); mods != (modControl|modShift|modNoRepeat) || vk != 0x74 {
 		t.Fatalf("expected Ctrl+Shift+F5 -> mods=%x vk=0x74, got mods=%x vk=%x", modControl|modShift|modNoRepeat, mods, vk)
 	}
+	if mods, vk := parseLauncherHotkey("Alt+A"); mods != (modAlt|modNoRepeat) || vk != uint32('A') {
+		t.Fatalf("expected Alt+A -> mods=%x vk=%x, got mods=%x vk=%x", modAlt|modNoRepeat, uint32('A'), mods, vk)
+	}
+	if mods, vk := parseLauncherHotkey("F1"); mods != modNoRepeat || vk != 0x70 {
+		t.Fatalf("expected standalone F1 -> mods=%x vk=0x70, got mods=%x vk=%x", modNoRepeat, mods, vk)
+	}
 
 	// Test custom Win32 eyedropper cursor creation
 	if hCur := createEyedropperCursor(); hCur == 0 {

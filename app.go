@@ -156,7 +156,7 @@ func (a *App) startup(ctx context.Context) {
 		_ = SetAutoStart(true)
 	}
 
-	// Start Windows System Tray + Global Hotkey (Ctrl+Space default)
+	// Start Windows System Tray + Global Hotkeys (Launcher & Screenshot)
 	a.tray = StartTray(TrayCallbacks{
 		OnOpenDashboard: func() {
 			a.SetWindowMode("dashboard")
@@ -167,13 +167,16 @@ func (a *App) startup(ctx context.Context) {
 		OnToggleLauncher: func() {
 			a.ToggleLauncher()
 		},
+		OnTriggerScreenshot: func() {
+			a.TriggerScreenshot()
+		},
 		OnPreviewPopup: func() {
 			a.TriggerPreviewPopup("")
 		},
 		OnQuit: func() {
 			a.QuitApp()
 		},
-	}, state.Settings.LauncherEnabled, state.Settings.LauncherHotkey)
+	}, state.Settings.LauncherEnabled, state.Settings.LauncherHotkey, state.Settings.ScreenshotEnabled, state.Settings.ScreenshotHotkey)
 
 	// Start background scheduler loop (ticks every 1 second using wall-clock time)
 	go a.schedulerLoop()
@@ -1043,8 +1046,9 @@ func (a *App) GetRuntimeStatus() RuntimeStatus {
 		PillState:                pillState,
 		ActivePopup:              popupCopy,
 		AutoStartReg:             IsAutoStartEnabled(),
-		LauncherIndexCount:       a.getLauncherIndexCount(),
-		LauncherHotkeyRegistered: a.tray.IsHotkeyRegistered(),
+		LauncherIndexCount:         a.getLauncherIndexCount(),
+		LauncherHotkeyRegistered:   a.tray.IsHotkeyRegistered(),
+		ScreenshotHotkeyRegistered: a.tray.IsScreenshotHotkeyRegistered(),
 		ExecutablePath:           getExecutablePath(),
 		DataFilePath:             a.ensureStore().FilePath(),
 	}
@@ -1059,6 +1063,7 @@ func (a *App) SaveSettings(settings AppSettings) (AppState, error) {
 	}
 	if a.tray != nil {
 		a.tray.UpdateHotkey(settings.LauncherEnabled, settings.LauncherHotkey)
+		a.tray.UpdateScreenshotHotkey(settings.ScreenshotEnabled, settings.ScreenshotHotkey)
 	}
 	if a.launcherBridge != nil {
 		go a.launcherBridge.SyncConfig(settings)
@@ -1600,6 +1605,11 @@ func (a *App) ToggleLauncher() {
 	}
 }
 
+// TriggerScreenshot launches the native WeChat-style screen capture overlay.
+func (a *App) TriggerScreenshot() {
+	go StartScreenScreenshot()
+}
+
 func (a *App) OpenLauncher() {
 	if a.isLauncherProcess {
 		a.showStandaloneLauncher()
@@ -1654,6 +1664,16 @@ func (a *App) ExecuteLauncherItem(item LauncherItem) error {
 		} else {
 			a.recordLauncherUsage(item.ID)
 		}
+	}
+
+	// Built-in WeChat-style Screenshot Tool (auto window detect + drag magnifier)
+	if item.Action == "tool:screenshot" {
+		go func() {
+			// Wait briefly so the hidden Launcher window is 100% gone before capturing the screen
+			time.Sleep(45 * time.Millisecond)
+			StartScreenScreenshot()
+		}()
+		return nil
 	}
 
 	// Built-in Color Eyedropper Tool (screen pixel magnifier + pipette cursor)

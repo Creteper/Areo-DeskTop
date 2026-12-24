@@ -96,8 +96,10 @@ func DefaultSettings() AppSettings {
 		WorkdaysOnly:          false,
 		MinimizeToTrayOnClose: true,
 		CloseBehavior:         "ask",
-		LauncherEnabled:        true,
-		LauncherHotkey:         "Ctrl+Space",
+		LauncherEnabled:              true,
+		LauncherHotkey:               "Ctrl+Space",
+		ScreenshotEnabled:            true,
+		ScreenshotHotkey:             "Alt+A",
 		LauncherTheme:          "heroui-default",
 		LauncherSelectionStyle: "accent-fill",
 		LauncherRadius:         "full",
@@ -187,6 +189,10 @@ func (s *Store) load() error {
 	if loaded.Settings.LauncherHotkey == "" {
 		loaded.Settings.LauncherHotkey = "Ctrl+Space"
 		loaded.Settings.LauncherEnabled = true
+	}
+	if loaded.Settings.ScreenshotHotkey == "" {
+		loaded.Settings.ScreenshotHotkey = "Alt+A"
+		loaded.Settings.ScreenshotEnabled = true
 	}
 	if loaded.Settings.LauncherTheme == "" {
 		loaded.Settings.LauncherTheme = "heroui-default"

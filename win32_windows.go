@@ -102,8 +102,9 @@ const (
 	wmRButtonUp     = 0x0205
 	wmNull          = 0x0000
 
-	hotkeyLauncherID = 2001
-	modAlt           = 0x0001
+	hotkeyLauncherID   = 2001
+	hotkeyScreenshotID = 2002
+	modAlt             = 0x0001
 	modControl       = 0x0002
 	modShift         = 0x0004
 	modWin           = 0x0008
@@ -126,6 +127,7 @@ const (
 	menuOpenDashboard = 1001
 	menuOpenPill      = 1002
 	menuOpenLauncher  = 1005
+	menuScreenshot    = 1006
 	menuPreviewPopup  = 1003
 	menuQuitApp       = 1004
 )
@@ -497,6 +499,15 @@ func PositionWindowHidden(title string, x, y, w, h int) {
 	)
 }
 
+// EnsureWindowTopmost re-asserts HWND_TOPMOST without stealing focus so Quick Launcher stays strictly on top.
+func EnsureWindowTopmost(title string) {
+	hwnd := findAppWindow(title)
+	if hwnd == 0 {
+		return
+	}
+	_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+}
+
 // ShowAndFocusWindow reveals a topmost window in a single atomic Win32 step and grants keyboard focus.
 func ShowAndFocusWindow(title string) {
 	hwnd := findAppWindow(title)
@@ -524,6 +535,7 @@ func ShowAndFocusWindow(title string) {
 	_, _, _ = procSetForegroundWindow.Call(hwnd)
 	_, _, _ = procBringWindowToTop.Call(hwnd)
 	_, _, _ = procSetActiveWindow.Call(hwnd)
+	_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
 
 	if winThread != 0 && winThread != curThread {
 		_, _, _ = procAttachThreadInput.Call(curThread, winThread, 0)
@@ -584,21 +596,27 @@ func WatchParentProcessExit(parentPID int, onExit func()) {
 }
 
 type TrayCallbacks struct {
-	OnOpenDashboard  func()
-	OnOpenPill       func()
-	OnToggleLauncher func()
-	OnPreviewPopup   func()
-	OnQuit           func()
+	OnOpenDashboard     func()
+	OnOpenPill          func()
+	OnToggleLauncher    func()
+	OnTriggerScreenshot func()
+	OnPreviewPopup      func()
+	OnQuit              func()
 }
 
 type TrayManager struct {
-	hwnd             uintptr
-	callbacks        TrayCallbacks
-	hotkeyEnabled    atomic.Bool
-	hotkeyRegistered atomic.Bool
-	hotkeyMods       atomic.Uint32
-	hotkeyVK         atomic.Uint32
-	hotkeySpec       atomic.Value
+	hwnd                 uintptr
+	callbacks            TrayCallbacks
+	hotkeyEnabled        atomic.Bool
+	hotkeyRegistered     atomic.Bool
+	hotkeyMods           atomic.Uint32
+	hotkeyVK             atomic.Uint32
+	hotkeySpec           atomic.Value
+	screenshotEnabled    atomic.Bool
+	screenshotRegistered atomic.Bool
+	screenshotMods       atomic.Uint32
+	screenshotVK         atomic.Uint32
+	screenshotSpec       atomic.Value
 }
 
 var activeTrayManager *TrayManager
@@ -678,7 +696,9 @@ func parseLauncherHotkey(spec string) (uint32, uint32) {
 		}
 	}
 
-	if mods == 0 || vk == 0 {
+	// Allow standalone F1..F12 (e.g. F1 for screenshot) as well as any modifier+key combo
+	isFuncKey := vk >= 0x70 && vk <= 0x7B
+	if vk == 0 || (mods == 0 && !isFuncKey) {
 		return modControl | modNoRepeat, vkSpace
 	}
 	return mods | modNoRepeat, vk
@@ -687,16 +707,27 @@ func parseLauncherHotkey(spec string) (uint32, uint32) {
 func (t *TrayManager) applyHotkeyOnThread(hwnd uintptr) {
 	_, _, _ = procUnregisterHotKey.Call(hwnd, hotkeyLauncherID)
 	t.hotkeyRegistered.Store(false)
-	if !t.hotkeyEnabled.Load() {
-		return
+	if t.hotkeyEnabled.Load() {
+		mods := t.hotkeyMods.Load()
+		vk := t.hotkeyVK.Load()
+		if vk == 0 {
+			mods, vk = parseLauncherHotkey("Ctrl+Space")
+		}
+		ok, _, _ := procRegisterHotKey.Call(hwnd, hotkeyLauncherID, uintptr(mods), uintptr(vk))
+		t.hotkeyRegistered.Store(ok != 0)
 	}
-	mods := t.hotkeyMods.Load()
-	vk := t.hotkeyVK.Load()
-	if vk == 0 {
-		mods, vk = parseLauncherHotkey("Ctrl+Space")
+
+	_, _, _ = procUnregisterHotKey.Call(hwnd, hotkeyScreenshotID)
+	t.screenshotRegistered.Store(false)
+	if t.screenshotEnabled.Load() {
+		mods := t.screenshotMods.Load()
+		vk := t.screenshotVK.Load()
+		if vk == 0 {
+			mods, vk = parseLauncherHotkey("Alt+A")
+		}
+		ok, _, _ := procRegisterHotKey.Call(hwnd, hotkeyScreenshotID, uintptr(mods), uintptr(vk))
+		t.screenshotRegistered.Store(ok != 0)
 	}
-	ok, _, _ := procRegisterHotKey.Call(hwnd, hotkeyLauncherID, uintptr(mods), uintptr(vk))
-	t.hotkeyRegistered.Store(ok != 0)
 }
 
 func (t *TrayManager) UpdateHotkey(enabled bool, spec string) {
@@ -715,6 +746,23 @@ func (t *TrayManager) UpdateHotkey(enabled bool, spec string) {
 	}
 }
 
+func (t *TrayManager) UpdateScreenshotHotkey(enabled bool, spec string) {
+	if t == nil {
+		return
+	}
+	if spec == "" {
+		spec = "Alt+A"
+	}
+	mods, vk := parseLauncherHotkey(spec)
+	t.screenshotEnabled.Store(enabled)
+	t.screenshotMods.Store(mods)
+	t.screenshotVK.Store(vk)
+	t.screenshotSpec.Store(spec)
+	if t.hwnd != 0 {
+		_, _, _ = procPostMessageW.Call(t.hwnd, wmUpdateHotkey, 0, 0)
+	}
+}
+
 func (t *TrayManager) IsHotkeyRegistered() bool {
 	if t == nil {
 		return false
@@ -722,8 +770,19 @@ func (t *TrayManager) IsHotkeyRegistered() bool {
 	return t.hotkeyRegistered.Load()
 }
 
-func StartTray(callbacks TrayCallbacks, hotkeyEnabled bool, hotkeySpec string) *TrayManager {
+func (t *TrayManager) IsScreenshotHotkeyRegistered() bool {
+	if t == nil {
+		return false
+	}
+	return t.screenshotRegistered.Load()
+}
+
+func StartTray(callbacks TrayCallbacks, hotkeyEnabled bool, hotkeySpec string, screenshotEnabled bool, screenshotSpec string) *TrayManager {
 	mods, vk := parseLauncherHotkey(hotkeySpec)
+	if screenshotSpec == "" {
+		screenshotSpec = "Alt+A"
+	}
+	ssMods, ssVK := parseLauncherHotkey(screenshotSpec)
 	tm := &TrayManager{
 		callbacks: callbacks,
 	}
@@ -734,6 +793,10 @@ func StartTray(callbacks TrayCallbacks, hotkeyEnabled bool, hotkeySpec string) *
 		hotkeySpec = "Ctrl+Space"
 	}
 	tm.hotkeySpec.Store(hotkeySpec)
+	tm.screenshotEnabled.Store(screenshotEnabled)
+	tm.screenshotMods.Store(ssMods)
+	tm.screenshotVK.Store(ssVK)
+	tm.screenshotSpec.Store(screenshotSpec)
 	activeTrayManager = tm
 
 	go func() {
@@ -795,6 +858,7 @@ func StartTray(callbacks TrayCallbacks, hotkeyEnabled bool, hotkeySpec string) *
 		}
 
 		_, _, _ = procUnregisterHotKey.Call(hwnd, hotkeyLauncherID)
+		_, _, _ = procUnregisterHotKey.Call(hwnd, hotkeyScreenshotID)
 		_, _, _ = procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
 	}()
 
@@ -821,14 +885,19 @@ func showTrayContextMenu(hwnd uintptr) {
 	}
 
 	hotkeyLabel := "Ctrl+Space"
+	screenshotLabel := "Alt+A"
 	if activeTrayManager != nil {
 		if v, ok := activeTrayManager.hotkeySpec.Load().(string); ok && v != "" {
 			hotkeyLabel = v
+		}
+		if v, ok := activeTrayManager.screenshotSpec.Load().(string); ok && v != "" {
+			screenshotLabel = v
 		}
 	}
 
 	addItem(menuOpenDashboard, "打开 Areo DeskTop 主面板")
 	addItem(menuOpenLauncher, "快速启动搜索 ("+hotkeyLabel+")")
+	addItem(menuScreenshot, "屏幕截图 ("+screenshotLabel+")")
 	addItem(menuOpenPill, "迷你专注浮窗")
 	addItem(menuPreviewPopup, "预览全局提醒弹窗")
 	_, _, _ = procAppendMenuW.Call(menu, mfSeparator, 0, 0)
@@ -854,8 +923,17 @@ func trayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 	case wmHotKey:
-		if uint32(wParam) == hotkeyLauncherID && activeTrayManager != nil && activeTrayManager.callbacks.OnToggleLauncher != nil {
-			go activeTrayManager.callbacks.OnToggleLauncher()
+		if activeTrayManager != nil {
+			switch uint32(wParam) {
+			case hotkeyLauncherID:
+				if activeTrayManager.callbacks.OnToggleLauncher != nil {
+					go activeTrayManager.callbacks.OnToggleLauncher()
+				}
+			case hotkeyScreenshotID:
+				if activeTrayManager.callbacks.OnTriggerScreenshot != nil {
+					go activeTrayManager.callbacks.OnTriggerScreenshot()
+				}
+			}
 		}
 		return 0
 	case wmUpdateHotkey:
@@ -874,6 +952,10 @@ func trayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			case menuOpenLauncher:
 				if activeTrayManager.callbacks.OnToggleLauncher != nil {
 					go activeTrayManager.callbacks.OnToggleLauncher()
+				}
+			case menuScreenshot:
+				if activeTrayManager.callbacks.OnTriggerScreenshot != nil {
+					go activeTrayManager.callbacks.OnTriggerScreenshot()
 				}
 			case menuOpenPill:
 				if activeTrayManager.callbacks.OnOpenPill != nil {

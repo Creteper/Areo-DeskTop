@@ -38,6 +38,7 @@ import {
   Power,
   RefreshCw,
   RotateCcw,
+  Scissors,
   Search,
   Settings,
   SlidersHorizontal,
@@ -139,6 +140,9 @@ function captureKeyPreview(e: KeyboardEvent): {
   }
 
   if (mods.length === 0) {
+    if (/^F([1-9]|1[0-2])$/.test(mainKey)) {
+      return { keys: [mainKey], combo: mainKey, valid: true };
+    }
     return { keys: [mainKey], combo: null, valid: false };
   }
   const all = [...mods, mainKey];
@@ -151,6 +155,7 @@ interface DashboardViewProps {
   externalTab?: string | null;
   onConsumeExternalTab?: () => void;
   onOpenLauncher: () => void;
+  onTriggerScreenshot: () => void;
   onRebuildLauncherIndex: () => Promise<void>;
   onRestoreHiddenLauncherItems: () => Promise<void>;
   onPreviewPopup: (blockId: string) => void;
@@ -193,6 +198,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   externalTab,
   onConsumeExternalTab,
   onOpenLauncher,
+  onTriggerScreenshot,
   onRebuildLauncherIndex,
   onRestoreHiddenLauncherItems,
   onPreviewPopup,
@@ -222,17 +228,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [editingBlocks, setEditingBlocks] = useState<main.ScheduleBlock[] | null>(null);
   const [showClosePrompt, setShowClosePrompt] = useState(false);
   const [rememberCloseChoice, setRememberCloseChoice] = useState(true);
-  const [showHotkeyModal, setShowHotkeyModal] = useState(false);
+  const [hotkeyModalTarget, setHotkeyModalTarget] = useState<'launcher' | 'screenshot' | null>(
+    null
+  );
   const [draftHotkeyKeys, setDraftHotkeyKeys] = useState<string[]>([]);
   const [draftHotkeyCombo, setDraftHotkeyCombo] = useState<string | null>(null);
   const [draftHotkeyValid, setDraftHotkeyValid] = useState(true);
 
-  const openHotkeyModal = () => {
-    const current = state.settings.launcherHotkey || 'Ctrl+Space';
+  const openHotkeyModal = (target: 'launcher' | 'screenshot') => {
+    const current =
+      target === 'screenshot'
+        ? state.settings.screenshotHotkey || 'Alt+A'
+        : state.settings.launcherHotkey || 'Ctrl+Space';
     setDraftHotkeyKeys(parseHotkeyTokens(current));
     setDraftHotkeyCombo(current);
     setDraftHotkeyValid(true);
-    setShowHotkeyModal(true);
+    setHotkeyModalTarget(target);
   };
 
   useEffect(() => {
@@ -252,12 +263,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Listen for live key presses while the Flow-Launcher-style Hotkey Modal is open
   useEffect(() => {
-    if (!showHotkeyModal) return;
+    if (!hotkeyModalTarget) return;
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        setShowHotkeyModal(false);
+        setHotkeyModalTarget(null);
         return;
       }
       const captured = captureKeyPreview(e);
@@ -267,7 +278,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [showHotkeyModal]);
+  }, [hotkeyModalTarget]);
 
   const todayLog = useMemo(() => {
     return (
@@ -1506,11 +1517,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div
                       role="button"
                       tabIndex={0}
-                      onClick={openHotkeyModal}
+                      onClick={() => openHotkeyModal('launcher')}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          openHotkeyModal();
+                          openHotkeyModal('launcher');
                         }
                       }}
                       className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-border bg-surface-secondary px-4 py-3.5 transition-colors hover:border-white/20 hover:bg-surface-tertiary"
@@ -1544,6 +1555,90 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         ) : (
                           <span className="px-2 py-0.5 text-xs text-muted">未设置</span>
                         )}
+                      </div>
+                    </div>
+
+                    {/* Screenshot Tool Global Hotkey Row */}
+                    <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface-secondary px-4 py-3.5 transition-colors hover:border-white/20 hover:bg-surface-tertiary">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openHotkeyModal('screenshot')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openHotkeyModal('screenshot');
+                          }
+                        }}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5"
+                      >
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-default text-foreground">
+                          <Scissors size={18} />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-foreground">屏幕截图</span>
+                            <Chip
+                              size="sm"
+                              variant="soft"
+                              color={
+                                !state.settings.screenshotEnabled
+                                  ? 'default'
+                                  : status.screenshotHotkeyRegistered
+                                  ? 'success'
+                                  : 'warning'
+                              }
+                              className="h-5 text-[10.5px]"
+                            >
+                              {!state.settings.screenshotEnabled
+                                ? '已关闭'
+                                : status.screenshotHotkeyRegistered
+                                ? '已就绪'
+                                : '可能被占用'}
+                            </Chip>
+                          </div>
+                          <div className="mt-0.5 text-xs text-muted">
+                            自动识别窗口并框选，拖拽时显示像素放大镜；点击右侧键帽修改快捷键。
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <Button size="sm" variant="secondary" onPress={onTriggerScreenshot}>
+                          <Scissors size={13} />
+                          <span>立即截图</span>
+                        </Button>
+                        <Switch
+                          isSelected={state.settings.screenshotEnabled}
+                          onChange={(checked) => updateSetting({ screenshotEnabled: checked })}
+                          aria-label="启用全局截图快捷键"
+                        >
+                          <Switch.Content>
+                            <Switch.Control>
+                              <Switch.Thumb />
+                            </Switch.Control>
+                          </Switch.Content>
+                        </Switch>
+                        <button
+                          type="button"
+                          onClick={() => openHotkeyModal('screenshot')}
+                          className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background/80 px-2.5 py-1.5 transition-colors hover:border-white/25"
+                        >
+                          {state.settings.screenshotEnabled ? (
+                            parseHotkeyTokens(state.settings.screenshotHotkey || 'Alt+A').map(
+                              (keyToken) => (
+                                <Kbd
+                                  key={keyToken}
+                                  className="min-w-[36px] justify-center rounded-md bg-accent/85 px-2.5 py-1 text-xs font-semibold text-white"
+                                >
+                                  <Kbd.Content>{keyToken}</Kbd.Content>
+                                </Kbd>
+                              )
+                            )
+                          ) : (
+                            <span className="px-2 py-0.5 text-xs text-muted">未设置</span>
+                          )}
+                        </button>
                       </div>
                     </div>
 
@@ -1614,9 +1709,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <div className="text-xs font-semibold text-muted">内置快捷搜索前缀与效率工具</div>
                       <div className="grid grid-cols-3 gap-2 text-xs">
                         {[
-                          { cmd: 's 关键词', desc: '默认搜索', icon: null, kind: 'search' },
+                          { cmd: '截图 / jt', desc: '屏幕截图', icon: null, kind: 'screenshot' },
                           { cmd: 'color / ys', desc: '颜色吸管', icon: null, kind: 'color' },
                           { cmd: 'ys #006FEE', desc: '颜色预览', icon: null, kind: 'palette' },
+                          { cmd: 's 关键词', desc: '默认搜索', icon: null, kind: 'search' },
                           { cmd: '(12+8)*5', desc: '数学计算器', icon: null, kind: 'calc' },
                           { cmd: 'b 关键词', desc: 'Bing 必应', icon: bingIcon, kind: 'img' },
                           { cmd: 'g 关键词', desc: 'Google 谷歌', icon: googleIcon, kind: 'img' },
@@ -1635,6 +1731,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   alt={c.desc}
                                   className="h-4 w-4 shrink-0 object-contain"
                                 />
+                              ) : c.kind === 'screenshot' ? (
+                                <Scissors size={14} className="shrink-0 text-accent" />
                               ) : c.kind === 'color' ? (
                                 <Pipette size={14} className="shrink-0 text-accent" />
                               ) : c.kind === 'palette' ? (
@@ -2163,13 +2261,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Flow-Launcher-style Interactive Hotkey Recorder Modal (Official HeroUI Modal + Kbd + Alert) */}
-      <Modal isOpen={showHotkeyModal} onOpenChange={setShowHotkeyModal}>
+      <Modal
+        isOpen={hotkeyModalTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setHotkeyModalTarget(null);
+        }}
+      >
         <Modal.Backdrop variant="blur">
           <Modal.Container placement="center" size="sm">
             <Modal.Dialog className="rounded-2xl border border-border bg-surface p-0">
               <Modal.Header className="px-6 pt-5 pb-2">
                 <Modal.Heading className="text-base font-bold text-foreground">
-                  打开 Areo 快速启动
+                  {hotkeyModalTarget === 'screenshot' ? '屏幕截图快捷键' : '打开 Areo 快速启动'}
                 </Modal.Heading>
                 <p className="mt-1 text-xs text-muted">按下您想要用于此功能的键。</p>
               </Modal.Header>
@@ -2193,7 +2296,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 {/* Preset Quick-Fill Row */}
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  {(['Ctrl+Space', 'Alt+Space', 'Ctrl+Shift+Space'] as const).map((preset) => (
+                  {(hotkeyModalTarget === 'screenshot'
+                    ? (['Alt+A', 'Ctrl+Shift+A', 'F1'] as const)
+                    : (['Ctrl+Space', 'Alt+Space', 'Ctrl+Shift+Space'] as const)
+                  ).map((preset) => (
                     <Button
                       key={preset}
                       size="sm"
@@ -2216,7 +2322,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <Alert.Indicator />
                     <Alert.Content>
                       <Alert.Title className="text-xs font-medium">
-                        当前热键不可用。（需包含 Ctrl / Alt / Shift / Win 之一 + 主键）
+                        当前热键不可用。（需包含 Ctrl / Alt / Shift / Win 之一 + 主键，或单独 F1–F12）
                       </Alert.Title>
                     </Alert.Content>
                   </Alert>
@@ -2232,11 +2338,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   isDisabled={!draftHotkeyValid || !draftHotkeyCombo}
                   onPress={async () => {
                     if (!draftHotkeyCombo) return;
-                    await updateSetting({
-                      launcherHotkey: draftHotkeyCombo,
-                      launcherEnabled: true,
-                    });
-                    setShowHotkeyModal(false);
+                    if (hotkeyModalTarget === 'screenshot') {
+                      await updateSetting({
+                        screenshotHotkey: draftHotkeyCombo,
+                        screenshotEnabled: true,
+                      });
+                    } else {
+                      await updateSetting({
+                        launcherHotkey: draftHotkeyCombo,
+                        launcherEnabled: true,
+                      });
+                    }
+                    setHotkeyModalTarget(null);
                   }}
                 >
                   保存
@@ -2247,8 +2360,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   fullWidth
                   className="w-full"
                   onPress={() => {
-                    setDraftHotkeyKeys(['Ctrl', 'Space']);
-                    setDraftHotkeyCombo('Ctrl+Space');
+                    const def = hotkeyModalTarget === 'screenshot' ? 'Alt+A' : 'Ctrl+Space';
+                    setDraftHotkeyKeys(parseHotkeyTokens(def));
+                    setDraftHotkeyCombo(def);
                     setDraftHotkeyValid(true);
                   }}
                 >
@@ -2260,8 +2374,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   fullWidth
                   className="w-full"
                   onPress={async () => {
-                    await updateSetting({ launcherEnabled: false });
-                    setShowHotkeyModal(false);
+                    if (hotkeyModalTarget === 'screenshot') {
+                      await updateSetting({ screenshotEnabled: false });
+                    } else {
+                      await updateSetting({ launcherEnabled: false });
+                    }
+                    setHotkeyModalTarget(null);
                   }}
                 >
                   删除
@@ -2271,7 +2389,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   variant="secondary"
                   fullWidth
                   className="w-full"
-                  onPress={() => setShowHotkeyModal(false)}
+                  onPress={() => setHotkeyModalTarget(null)}
                 >
                   取消
                 </Button>

@@ -164,6 +164,14 @@ func TestLauncherSearchAndCalculator(t *testing.T) {
 		t.Fatalf("expected no fallback search when set to 'none', got %+v", noFb)
 	}
 
+	// Test Screenshot tool fuzzy triggers: 截图 / jt / screenshot / snip
+	for _, q := range []string{"截图", "jt", "screenshot", "snip"} {
+		res := eng.Search(q, 5)
+		if len(res) == 0 || res[0].ID != "tool:screenshot" {
+			t.Fatalf("expected query %q to find tool:screenshot at top, got %+v", q, res)
+		}
+	}
+
 	// Test Color Eyedropper tool fuzzy triggers: color / ys / 颜色 / yan s
 	for _, q := range []string{"color", "ys", "颜色", "yan s"} {
 		res := eng.Search(q, 5)

@@ -32,6 +32,7 @@ import {
   ToggleReviewResolved,
   ToggleTodo,
   TriggerPreviewPopup,
+  TriggerScreenshot,
 } from '../wailsjs/go/main/App';
 import { main } from '../wailsjs/go/models';
 import { EventsOn } from '../wailsjs/runtime/runtime';
@@ -303,6 +304,7 @@ function App() {
             externalTab={externalTab}
             onConsumeExternalTab={() => setExternalTab(null)}
             onOpenLauncher={() => OpenLauncher()}
+            onTriggerScreenshot={() => TriggerScreenshot()}
             onRebuildLauncherIndex={async () => {
               const n = await RebuildLauncherIndex();
               const rt = await GetRuntimeStatus();

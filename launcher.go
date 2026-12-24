@@ -213,7 +213,7 @@ func buildWebSearchItem(engine string, term string, isFallback bool) *LauncherIt
 func (e *LauncherEngine) attachIcons(items []LauncherItem) []LauncherItem {
 	for i := range items {
 		action := items[i].Action
-		if action == "" || items[i].Kind == "areo" || items[i].Kind == "calc" || items[i].Kind == "web" || items[i].Kind == "colorpicker" || items[i].Kind == "colorpreview" || items[i].Kind == "colorvalue" {
+		if action == "" || items[i].Kind == "areo" || items[i].Kind == "calc" || items[i].Kind == "web" || items[i].Kind == "colorpicker" || items[i].Kind == "colorpreview" || items[i].Kind == "colorvalue" || items[i].Kind == "screenshot" {
 			continue
 		}
 		e.mu.RLock()
@@ -287,6 +287,15 @@ func enrichAliases(title string) string {
 func builtinLauncherItems() []LauncherItem {
 	return []LauncherItem{
 		{
+			ID:       "tool:screenshot",
+			Title:    "屏幕截图 · 窗口识别与拖拽框选",
+			Subtitle: "自动框选窗口 / 自由拖拽放大镜截图，双击或回车复制，Ctrl+S 保存",
+			Action:   "tool:screenshot",
+			Kind:     "screenshot",
+			Badge:    "截图",
+			Aliases:  "screenshot snip capture screen ss jietu jt jieping jp zhuatu 截图 截屏 抓图 微信截图 截图工具",
+		},
+		{
 			ID:       "tool:colorpicker",
 			Title:    "屏幕颜色吸管 · 取色器",
 			Subtitle: "吸管光标 + 像素级放大镜，左键复制 HEX，Tab 切换 RGB，Esc 取消",
@@ -308,7 +317,6 @@ func builtinLauncherItems() []LauncherItem {
 		{ID: "sys:terminal", Title: "Windows 终端 / PowerShell", Subtitle: "打开命令行终端", Action: "powershell.exe", Kind: "system", Badge: "终端", Aliases: "terminal wt powershell cmd zhongduan zd"},
 		{ID: "sys:control", Title: "控制面板", Subtitle: "打开经典控制面板 (control)", Action: "control.exe", Kind: "system", Badge: "系统", Aliases: "control panel kongzhimianban kzmb"},
 		{ID: "sys:paint", Title: "画图", Subtitle: "打开 Windows 画图 (mspaint)", Action: "mspaint.exe", Kind: "system", Badge: "工具", Aliases: "paint mspaint huatu ht"},
-		{ID: "sys:snip", Title: "截图工具", Subtitle: "快速截取屏幕区域 (ms-screenclip:)", Action: "ms-screenclip:", Kind: "system", Badge: "工具", Aliases: "snip screenshot jietu jt"},
 	}
 }
 

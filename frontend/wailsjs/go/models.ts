@@ -13,6 +13,8 @@ export namespace main {
 	    closeBehavior: string;
 	    launcherEnabled: boolean;
 	    launcherHotkey: string;
+	    screenshotEnabled: boolean;
+	    screenshotHotkey: string;
 	    launcherTheme: string;
 	    launcherSelectionStyle: string;
 	    launcherRadius: string;
@@ -40,6 +42,8 @@ export namespace main {
 	        this.closeBehavior = source["closeBehavior"];
 	        this.launcherEnabled = source["launcherEnabled"];
 	        this.launcherHotkey = source["launcherHotkey"];
+	        this.screenshotEnabled = source["screenshotEnabled"];
+	        this.screenshotHotkey = source["screenshotHotkey"];
 	        this.launcherTheme = source["launcherTheme"];
 	        this.launcherSelectionStyle = source["launcherSelectionStyle"];
 	        this.launcherRadius = source["launcherRadius"];
@@ -343,6 +347,7 @@ export namespace main {
 	    autoStartReg: boolean;
 	    launcherIndexCount: number;
 	    launcherHotkeyRegistered: boolean;
+	    screenshotHotkeyRegistered: boolean;
 	    executablePath: string;
 	    dataFilePath: string;
 	
@@ -372,6 +377,7 @@ export namespace main {
 	        this.autoStartReg = source["autoStartReg"];
 	        this.launcherIndexCount = source["launcherIndexCount"];
 	        this.launcherHotkeyRegistered = source["launcherHotkeyRegistered"];
+	        this.screenshotHotkeyRegistered = source["screenshotHotkeyRegistered"];
 	        this.executablePath = source["executablePath"];
 	        this.dataFilePath = source["dataFilePath"];
 	    }

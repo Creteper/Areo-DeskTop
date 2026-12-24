@@ -11,6 +11,7 @@ import {
   Globe,
   Pin,
   Pipette,
+  Scissors,
   Search,
   Shield,
   Terminal,
@@ -247,6 +248,12 @@ function renderItemIcon(item: main.LauncherItem, activeSolidAccent: boolean) {
       return (
         <span className="flex h-8 w-8 shrink-0 items-center justify-center">
           <img src={logoMark} alt="Areo" className="h-6 w-6 object-contain" />
+        </span>
+      );
+    case 'screenshot':
+      return (
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center">
+          <Scissors size={20} className={activeSolidAccent ? 'text-white' : 'text-accent'} />
         </span>
       );
     case 'colorpicker':
@@ -977,7 +984,7 @@ export const LauncherView: React.FC<LauncherViewProps> = ({
             placeholder={
               menuTarget
                 ? '在更多菜单中搜索操作...（光标在最左按 ← 返回）'
-                : '搜索应用、输入 color 取色、算式计算、或 s / b / g 搜网页...'
+                : '搜索应用、输入 截图 / color 取色、算式计算、或 s / b / g 搜网页...'
             }
             className="h-full w-full flex-1 bg-transparent text-[15.5px] font-medium text-foreground placeholder:text-muted focus:outline-none"
             autoFocus

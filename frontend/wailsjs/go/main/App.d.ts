@@ -75,3 +75,5 @@ export function ToggleTimelineItem(arg1:string):Promise<main.AppState>;
 export function ToggleTodo(arg1:string,arg2:string):Promise<main.AppState>;
 
 export function TriggerPreviewPopup(arg1:string):Promise<void>;
+
+export function TriggerScreenshot():Promise<void>;

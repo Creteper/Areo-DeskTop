@@ -149,3 +149,7 @@ export function ToggleTodo(arg1, arg2) {
 export function TriggerPreviewPopup(arg1) {
   return window['go']['main']['App']['TriggerPreviewPopup'](arg1);
 }
+
+export function TriggerScreenshot() {
+  return window['go']['main']['App']['TriggerScreenshot']();
+}

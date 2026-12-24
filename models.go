@@ -51,8 +51,10 @@ type AppSettings struct {
 	WorkdaysOnly          bool   `json:"workdaysOnly"`
 	MinimizeToTrayOnClose bool   `json:"minimizeToTrayOnClose"`
 	CloseBehavior         string `json:"closeBehavior"` // "ask" | "tray" | "quit"
-	LauncherEnabled        bool   `json:"launcherEnabled"`
-	LauncherHotkey         string `json:"launcherHotkey"`         // preset or custom hotkey, e.g. "Ctrl+Space", "Alt+Q"
+	LauncherEnabled              bool   `json:"launcherEnabled"`
+	LauncherHotkey               string `json:"launcherHotkey"`               // preset or custom hotkey, e.g. "Ctrl+Space", "Alt+Q"
+	ScreenshotEnabled            bool   `json:"screenshotEnabled"`            // global screenshot hotkey toggle
+	ScreenshotHotkey             string `json:"screenshotHotkey"`             // preset or custom hotkey, e.g. "Alt+A", "F1"
 	LauncherTheme          string `json:"launcherTheme"`          // "heroui-default" | "obsidian" | "graphite"
 	LauncherSelectionStyle string `json:"launcherSelectionStyle"` // "accent-fill" | "border" | "soft"
 	LauncherRadius         string `json:"launcherRadius"`         // "full" | "2xl" | "xl"
@@ -119,8 +121,9 @@ type RuntimeStatus struct {
 	PillState                PillState      `json:"pillState"`
 	ActivePopup              *PopupPayload  `json:"activePopup"`
 	AutoStartReg             bool           `json:"autoStartReg"`
-	LauncherIndexCount       int            `json:"launcherIndexCount"`
-	LauncherHotkeyRegistered bool           `json:"launcherHotkeyRegistered"`
+	LauncherIndexCount         int            `json:"launcherIndexCount"`
+	LauncherHotkeyRegistered   bool           `json:"launcherHotkeyRegistered"`
+	ScreenshotHotkeyRegistered bool           `json:"screenshotHotkeyRegistered"`
 	ExecutablePath           string         `json:"executablePath"`
 	DataFilePath             string         `json:"dataFilePath"`
 }
