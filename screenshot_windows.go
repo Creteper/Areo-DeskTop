@@ -45,12 +45,13 @@ const (
 
 	csDblClks = 0x0008
 
-	wmPaint       = 0x000F
-	wmEraseBkgnd  = 0x0014
-	wmTimer       = 0x0113
-	wmLButtonUpEx = 0x0202
-	wmLButtonDbl  = 0x0203
-	ssEscTimerID  = 1
+	wmPaint        = 0x000F
+	wmEraseBkgnd   = 0x0014
+	wmTimer        = 0x0113
+	wmLButtonUpEx  = 0x0202
+	wmLButtonDbl   = 0x0203
+	ssEscTimerID   = 1
+	wsClipChildren = 0x02000000
 
 	idcArrow    = 32512
 	idcCross    = 32515
@@ -2160,7 +2161,7 @@ func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
 			wsExTopmost|wsExToolWindow,
 			uintptr(unsafe.Pointer(className)),
 			uintptr(unsafe.Pointer(titlePtr)),
-			wsPopup|wsVisible,
+			wsPopup|wsVisible|wsClipChildren,
 			uintptr(snap.originX),
 			uintptr(snap.originY),
 			uintptr(snap.width),
