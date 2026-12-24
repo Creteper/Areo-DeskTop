@@ -461,6 +461,7 @@ type screenshotSession struct {
 	fontDim   uintptr
 	fontBtn   uintptr
 	fontLoupe uintptr
+	dpiScale  float64
 
 	phase          ssPhase
 	cursorX        int
@@ -530,15 +531,31 @@ func (s *screenshotSession) findAutoWindowRect(sx, sy int) WinRect {
 	return s.bounds()
 }
 
+func (s *screenshotSession) dp(v int) int {
+	sc := s.dpiScale
+	if sc <= 0 {
+		sc = 1.0
+	}
+	return int(math.Round(float64(v) * sc))
+}
+
+func (s *screenshotSession) dpf(v float64) float64 {
+	sc := s.dpiScale
+	if sc <= 0 {
+		sc = 1.0
+	}
+	return v * sc
+}
+
 func (s *screenshotSession) hitTestHandle(sx, sy int) ssHandle {
 	r := s.selRect
-	const pad = 7
+	pad := float64(s.dp(7))
 	nearL := math.Abs(float64(sx-int(r.Left))) <= pad
 	nearR := math.Abs(float64(sx-int(r.Right))) <= pad
 	nearT := math.Abs(float64(sy-int(r.Top))) <= pad
 	nearB := math.Abs(float64(sy-int(r.Bottom))) <= pad
-	inX := sx >= int(r.Left)-pad && sx <= int(r.Right)+pad
-	inY := sy >= int(r.Top)-pad && sy <= int(r.Bottom)+pad
+	inX := float64(sx) >= float64(r.Left)-pad && float64(sx) <= float64(r.Right)+pad
+	inY := float64(sy) >= float64(r.Top)-pad && float64(sy) <= float64(r.Bottom)+pad
 
 	if nearL && nearT {
 		return handleTL
@@ -650,28 +667,29 @@ func (s *screenshotSession) computeToolbarLayout() {
 		return
 	}
 
-	// Compact WeChat-style icon toolbar: [Reselect ↻] [OCR 文] [Save ↓] | [Cancel ✕] [✓ 完成]
-	const barW = 236
-	const barH = 38
-	const gap = 8
+	// Compact WeChat-style icon toolbar (DPI-scaled): [Reselect ↻] [OCR 文] [Save ↓] | [Cancel ✕] [✓ 完成]
+	barW := s.dp(236)
+	barH := s.dp(38)
+	gap := s.dp(8)
+	edgePad := s.dp(6)
 
 	b := s.bounds()
 	bx := int(s.selRect.Right) - barW
 	by := int(s.selRect.Bottom) + gap
 
-	if by+barH > int(b.Bottom)-6 {
+	if by+barH > int(b.Bottom)-edgePad {
 		// Flip above selection if bottom has no room
 		by = int(s.selRect.Top) - barH - gap
-		if by < int(b.Top)+6 {
+		if by < int(b.Top)+edgePad {
 			// Place inside bottom-right of selection for fullscreen captures
 			by = int(s.selRect.Bottom) - barH - gap
 		}
 	}
-	if bx < int(b.Left)+6 {
-		bx = int(b.Left) + 6
+	if bx < int(b.Left)+edgePad {
+		bx = int(b.Left) + edgePad
 	}
-	if bx+barW > int(b.Right)-6 {
-		bx = int(b.Right) - barW - 6
+	if bx+barW > int(b.Right)-edgePad {
+		bx = int(b.Right) - barW - edgePad
 	}
 
 	s.toolbarRect = WinRect{
@@ -681,12 +699,14 @@ func (s *screenshotSession) computeToolbarLayout() {
 		Bottom: int32(by + barH),
 	}
 
+	bTop := int32(by + s.dp(4))
+	bBot := int32(by + s.dp(34))
 	s.toolbarBtns = []ssToolbarBtn{
-		{id: "reselect", rect: WinRect{Left: int32(bx + 6), Top: int32(by + 4), Right: int32(bx + 38), Bottom: int32(by + 34)}},
-		{id: "ocr", rect: WinRect{Left: int32(bx + 42), Top: int32(by + 4), Right: int32(bx + 74), Bottom: int32(by + 34)}},
-		{id: "save", rect: WinRect{Left: int32(bx + 78), Top: int32(by + 4), Right: int32(bx + 110), Bottom: int32(by + 34)}},
-		{id: "cancel", rect: WinRect{Left: int32(bx + 123), Top: int32(by + 4), Right: int32(bx + 155), Bottom: int32(by + 34)}},
-		{id: "done", rect: WinRect{Left: int32(bx + 159), Top: int32(by + 4), Right: int32(bx + 230), Bottom: int32(by + 34)}},
+		{id: "reselect", rect: WinRect{Left: int32(bx + s.dp(6)), Top: bTop, Right: int32(bx + s.dp(38)), Bottom: bBot}},
+		{id: "ocr", rect: WinRect{Left: int32(bx + s.dp(42)), Top: bTop, Right: int32(bx + s.dp(74)), Bottom: bBot}},
+		{id: "save", rect: WinRect{Left: int32(bx + s.dp(78)), Top: bTop, Right: int32(bx + s.dp(110)), Bottom: bBot}},
+		{id: "cancel", rect: WinRect{Left: int32(bx + s.dp(123)), Top: bTop, Right: int32(bx + s.dp(155)), Bottom: bBot}},
+		{id: "done", rect: WinRect{Left: int32(bx + s.dp(159)), Top: bTop, Right: int32(bx + s.dp(230)), Bottom: bBot}},
 	}
 }
 
@@ -776,20 +796,24 @@ func drawRoundedCard(buf []byte, w, h, rx, ry, rw, rh int, rad float64, bgR, bgG
 
 func (s *screenshotSession) drawMagnifier(buf []byte, w, h, localCX, localCY int, activeRect WinRect) {
 	const cells = 11
-	const cellSz = 12
-	const gridSz = cells * cellSz // 132x132
-	const pad = 8
-	const mw = gridSz + pad*2 // 148
-	const mh = pad + gridSz + 46 // 186
+	cellSz := s.dp(11)
+	if cellSz < 10 {
+		cellSz = 10
+	}
+	gridSz := cells * cellSz
+	pad := s.dp(8)
+	mw := gridSz + pad*2
+	mh := pad + gridSz + s.dp(44)
+	offset := s.dp(22)
 
 	// Smart placement beside cursor (auto-flip left/up near edges)
-	mx := localCX + 22
-	my := localCY + 22
+	mx := localCX + offset
+	my := localCY + offset
 	if mx+mw > w-8 {
-		mx = localCX - mw - 22
+		mx = localCX - mw - offset
 	}
 	if my+mh > h-8 {
-		my = localCY - mh - 22
+		my = localCY - mh - offset
 	}
 	if mx < 4 {
 		mx = 4
@@ -798,7 +822,7 @@ func (s *screenshotSession) drawMagnifier(buf []byte, w, h, localCX, localCY int
 		my = 4
 	}
 
-	drawRoundedCard(buf, w, h, mx, my, mw, mh, 12, 20, 20, 24, 0.96, 86, 86, 98)
+	drawRoundedCard(buf, w, h, mx, my, mw, mh, s.dpf(10), 20, 20, 24, 0.96, 86, 86, 98)
 
 	half := cells / 2
 	gx0 := mx + pad
@@ -861,12 +885,12 @@ func (s *screenshotSession) drawMagnifier(buf []byte, w, h, localCX, localCY int
 
 	// Bottom info: crisp ClearType W × H + HEX + RGB (drawn via GDI on s.memDC)
 	cr, cg, cb := s.snap.pixelAt(s.cursorX, s.cursorY)
-	infoY := gy0 + gridSz + 5
+	infoY := gy0 + gridSz + s.dp(5)
 	sizeTxt := fmt.Sprintf("%d × %d", activeRect.Width(), activeRect.Height())
 	hexTxt := fmt.Sprintf("#%02X%02X%02X", cr, cg, cb)
 	rgbTxt := fmt.Sprintf("RGB(%d, %d, %d)", cr, cg, cb)
-	drawGdiText(s.memDC, s.fontLoupe, mx+8, infoY, mw-16, 17, sizeTxt+"  "+hexTxt, 245, 245, 250, dtLeft|dtVCenter|dtSingleLine)
-	drawGdiText(s.memDC, s.fontLoupe, mx+8, infoY+18, mw-16, 16, rgbTxt, 168, 170, 182, dtLeft|dtVCenter|dtSingleLine)
+	drawGdiText(s.memDC, s.fontLoupe, mx+s.dp(8), infoY, mw-s.dp(16), s.dp(17), sizeTxt+"  "+hexTxt, 245, 245, 250, dtLeft|dtVCenter|dtSingleLine)
+	drawGdiText(s.memDC, s.fontLoupe, mx+s.dp(8), infoY+s.dp(18), mw-s.dp(16), s.dp(16), rgbTxt, 168, 170, 182, dtLeft|dtVCenter|dtSingleLine)
 }
 
 func (s *screenshotSession) renderFrame() {
@@ -913,8 +937,12 @@ func (s *screenshotSession) renderFrame() {
 			copy(buf[off:off+rowBytes], s.snap.bgra[off:off+rowBytes])
 		}
 
-		// 3. Crisp 2px HeroUI/WeChat accent blue border (#006FEE)
-		for t := 0; t < 2; t++ {
+		// 3. Crisp DPI-scaled accent blue border (#007AFF)
+		borderT := s.dp(2)
+		if borderT < 2 {
+			borderT = 2
+		}
+		for t := 0; t < borderT; t++ {
 			for x := lx0; x < lx1; x++ {
 				blendPixelBGRA(buf, w, h, x, ly0+t, 0, 122, 255, 1)
 				blendPixelBGRA(buf, w, h, x, ly1-1-t, 0, 122, 255, 1)
@@ -929,15 +957,19 @@ func (s *screenshotSession) renderFrame() {
 		if s.phase != ssPhaseHover {
 			mx := (lx0 + lx1) / 2
 			my := (ly0 + ly1) / 2
+			hr := s.dp(3)
+			if hr < 3 {
+				hr = 3
+			}
 			pts := [][2]int{
 				{lx0, ly0}, {mx, ly0}, {lx1 - 1, ly0},
 				{lx1 - 1, my}, {lx1 - 1, ly1 - 1},
 				{mx, ly1 - 1}, {lx0, ly1 - 1}, {lx0, my},
 			}
 			for _, pt := range pts {
-				for dy := -3; dy <= 3; dy++ {
-					for dx := -3; dx <= 3; dx++ {
-						if dx == -3 || dx == 3 || dy == -3 || dy == 3 {
+				for dy := -hr; dy <= hr; dy++ {
+					for dx := -hr; dx <= hr; dx++ {
+						if dx == -hr || dx == hr || dy == -hr || dy == hr {
 							blendPixelBGRA(buf, w, h, pt[0]+dx, pt[1]+dy, 0, 111, 238, 1)
 						} else {
 							blendPixelBGRA(buf, w, h, pt[0]+dx, pt[1]+dy, 255, 255, 255, 1)
@@ -947,40 +979,42 @@ func (s *screenshotSession) renderFrame() {
 			}
 		}
 
-		// 5. Top-left dimension pill ("1280 × 720") with crisp ClearType font
+		// 5. Top-left dimension pill ("1280 × 720") with DPI-scaled ClearType font
 		dimStr := fmt.Sprintf("%d × %d", active.Width(), active.Height())
-		pillW := len(dimStr)*8 + 20
-		if pillW < 76 {
-			pillW = 76
+		pillW := s.dp(len(dimStr)*7 + 20)
+		if minPW := s.dp(76); pillW < minPW {
+			pillW = minPW
 		}
-		pillH := 25
+		pillH := s.dp(25)
 		px := lx0
-		py := ly0 - pillH - 6
-		if py < 6 {
-			py = ly0 + 8
+		py := ly0 - pillH - s.dp(6)
+		if py < s.dp(6) {
+			py = ly0 + s.dp(8)
 		}
-		if px+pillW > w-6 {
-			px = w - pillW - 6
+		if px+pillW > w-s.dp(6) {
+			px = w - pillW - s.dp(6)
 		}
-		drawRoundedCard(buf, w, h, px, py, pillW, pillH, 7, 20, 20, 24, 0.92, 78, 78, 92)
+		drawRoundedCard(buf, w, h, px, py, pillW, pillH, s.dpf(7), 20, 20, 24, 0.92, 78, 78, 92)
 		drawGdiText(s.memDC, s.fontDim, px, py, pillW, pillH, dimStr, 250, 250, 255, dtCenter|dtVCenter|dtSingleLine)
 	}
 
-	// 6. Floating WeChat-style icon toolbar when selection is locked
+	// 6. Floating WeChat-style DPI-scaled icon toolbar when selection is locked
 	if s.phase == ssPhaseSelected && s.toolbarRect.Width() > 0 {
 		tx := int(s.toolbarRect.Left) - s.snap.originX
 		ty := int(s.toolbarRect.Top) - s.snap.originY
 		tw := s.toolbarRect.Width()
 		th := s.toolbarRect.Height()
-		drawRoundedCard(buf, w, h, tx, ty, tw, th, 8, 28, 28, 33, 0.96, 72, 72, 84)
+		drawRoundedCard(buf, w, h, tx, ty, tw, th, s.dpf(8), 28, 28, 33, 0.96, 72, 72, 84)
 
 		// Subtle hairline divider between utility icons (reselect/ocr/save) and finish actions (cancel/done)
-		divX := tx + 116
-		for dy := ty + 9; dy < ty+th-9; dy++ {
+		divX := tx + s.dp(116)
+		divPad := s.dp(9)
+		for dy := ty + divPad; dy < ty+th-divPad; dy++ {
 			blendPixelBGRA(buf, w, h, divX, dy, 74, 74, 86, 0.9)
 		}
 
 		var hoveredBtn *ssToolbarBtn
+		btnRad := s.dpf(6)
 		for i := range s.toolbarBtns {
 			btn := &s.toolbarBtns[i]
 			bx := int(btn.rect.Left) - s.snap.originX
@@ -998,83 +1032,81 @@ func (s *screenshotSession) renderFrame() {
 			switch btn.id {
 			case "reselect":
 				if hovered {
-					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 52, 52, 62, 0.95, 72, 72, 84)
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
 				}
-				// Anti-aliased circular reselect / undo arrow (↻)
 				icR, icG, icB := byte(222), byte(224), byte(232)
 				if hovered {
 					icR, icG, icB = 255, 255, 255
 				}
-				drawAACircleArc(buf, w, h, cx, cy, 5.8, 0.9, 30, 325, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+3.2, cy-5.5, cx+6.2, cy-2.2, 0.9, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+6.2, cy-2.2, cx+2.4, cy-1.8, 0.9, icR, icG, icB, 1)
+				sw := s.dpf(0.9)
+				drawAACircleArc(buf, w, h, cx, cy, s.dpf(5.8), sw, 30, 325, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+s.dpf(3.2), cy-s.dpf(5.5), cx+s.dpf(6.2), cy-s.dpf(2.2), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+s.dpf(6.2), cy-s.dpf(2.2), cx+s.dpf(2.4), cy-s.dpf(1.8), sw, icR, icG, icB, 1)
 
 			case "ocr":
 				if hovered {
-					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 52, 52, 62, 0.95, 72, 72, 84)
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
 				}
-				// WeChat-style OCR scan-text icon (4 corner viewfinder brackets + text lines)
 				icR, icG, icB := byte(222), byte(224), byte(232)
 				if hovered {
 					icR, icG, icB = 7, 193, 96
 				}
-				drawAALine(buf, w, h, cx-6.5, cy-6.5, cx-3.2, cy-6.5, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx-6.5, cy-6.5, cx-6.5, cy-3.2, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+3.2, cy-6.5, cx+6.5, cy-6.5, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+6.5, cy-6.5, cx+6.5, cy-3.2, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx-6.5, cy+6.5, cx-3.2, cy+6.5, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx-6.5, cy+3.2, cx-6.5, cy+6.5, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+3.2, cy+6.5, cx+6.5, cy+6.5, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+6.5, cy+3.2, cx+6.5, cy+6.5, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx-3.5, cy-2.2, cx+3.5, cy-2.2, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx-3.5, cy+0.4, cx+3.5, cy+0.4, 0.85, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx-3.5, cy+3.0, cx+1.5, cy+3.0, 0.85, icR, icG, icB, 1)
+				sw := s.dpf(0.85)
+				drawAALine(buf, w, h, cx-s.dpf(6.5), cy-s.dpf(6.5), cx-s.dpf(3.2), cy-s.dpf(6.5), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-s.dpf(6.5), cy-s.dpf(6.5), cx-s.dpf(6.5), cy-s.dpf(3.2), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+s.dpf(3.2), cy-s.dpf(6.5), cx+s.dpf(6.5), cy-s.dpf(6.5), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+s.dpf(6.5), cy-s.dpf(6.5), cx+s.dpf(6.5), cy-s.dpf(3.2), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-s.dpf(6.5), cy+s.dpf(6.5), cx-s.dpf(3.2), cy+s.dpf(6.5), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-s.dpf(6.5), cy+s.dpf(3.2), cx-s.dpf(6.5), cy+s.dpf(6.5), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+s.dpf(3.2), cy+s.dpf(6.5), cx+s.dpf(6.5), cy+s.dpf(6.5), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+s.dpf(6.5), cy+s.dpf(3.2), cx+s.dpf(6.5), cy+s.dpf(6.5), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-s.dpf(3.5), cy-s.dpf(2.2), cx+s.dpf(3.5), cy-s.dpf(2.2), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-s.dpf(3.5), cy+s.dpf(0.4), cx+s.dpf(3.5), cy+s.dpf(0.4), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-s.dpf(3.5), cy+s.dpf(3.0), cx+s.dpf(1.5), cy+s.dpf(3.0), sw, icR, icG, icB, 1)
 
 			case "save":
 				if hovered {
-					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 52, 52, 62, 0.95, 72, 72, 84)
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
 				}
-				// Anti-aliased WeChat download/save-to-tray icon (↓ into U-tray)
 				icR, icG, icB := byte(222), byte(224), byte(232)
 				if hovered {
 					icR, icG, icB = 255, 255, 255
 				}
-				// Downward arrow shaft + head
-				drawAALine(buf, w, h, cx, cy-6.2, cx, cy+2.0, 0.9, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx-3.4, cy-1.2, cx, cy+2.4, 0.9, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+3.4, cy-1.2, cx, cy+2.4, 0.9, icR, icG, icB, 1)
-				// Bottom tray bracket
-				drawAALine(buf, w, h, cx-6.0, cy+2.5, cx-6.0, cy+5.8, 0.9, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx-6.0, cy+5.8, cx+6.0, cy+5.8, 0.9, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+6.0, cy+5.8, cx+6.0, cy+2.5, 0.9, icR, icG, icB, 1)
+				sw := s.dpf(0.9)
+				drawAALine(buf, w, h, cx, cy-s.dpf(6.2), cx, cy+s.dpf(2.0), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-s.dpf(3.4), cy-s.dpf(1.2), cx, cy+s.dpf(2.4), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+s.dpf(3.4), cy-s.dpf(1.2), cx, cy+s.dpf(2.4), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-s.dpf(6.0), cy+s.dpf(2.5), cx-s.dpf(6.0), cy+s.dpf(5.8), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx-s.dpf(6.0), cy+s.dpf(5.8), cx+s.dpf(6.0), cy+s.dpf(5.8), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+s.dpf(6.0), cy+s.dpf(5.8), cx+s.dpf(6.0), cy+s.dpf(2.5), sw, icR, icG, icB, 1)
 
 			case "cancel":
 				if hovered {
-					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 86, 36, 42, 0.95, 130, 54, 62)
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 86, 36, 42, 0.95, 130, 54, 62)
 				}
-				// Anti-aliased crisp ✕ close icon
 				icR, icG, icB := byte(232), byte(110), byte(116)
 				if hovered {
 					icR, icG, icB = 255, 255, 255
 				}
-				drawAALine(buf, w, h, cx-4.8, cy-4.8, cx+4.8, cy+4.8, 0.95, icR, icG, icB, 1)
-				drawAALine(buf, w, h, cx+4.8, cy-4.8, cx-4.8, cy+4.8, 0.95, icR, icG, icB, 1)
+				sw := s.dpf(0.95)
+				drawAALine(buf, w, h, cx-s.dpf(4.8), cy-s.dpf(4.8), cx+s.dpf(4.8), cy+s.dpf(4.8), sw, icR, icG, icB, 1)
+				drawAALine(buf, w, h, cx+s.dpf(4.8), cy-s.dpf(4.8), cx-s.dpf(4.8), cy+s.dpf(4.8), sw, icR, icG, icB, 1)
 
 			case "done":
 				if hovered {
-					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 22, 163, 74, 0.95, 42, 198, 102)
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 22, 163, 74, 0.95, 42, 198, 102)
 				} else {
-					drawRoundedCard(buf, w, h, bx, by, bw, bh, 6, 38, 42, 46, 0.95, 62, 68, 76)
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 38, 42, 46, 0.95, 62, 68, 76)
 				}
-				// WeChat signature green ✓ checkmark icon + crisp "完成" label
 				ckR, ckG, ckB := byte(7), byte(193), byte(96)
 				if hovered {
 					ckR, ckG, ckB = 255, 255, 255
 				}
-				kx := float64(bx) + 15.0
-				drawAALine(buf, w, h, kx-4.6, cy+0.2, kx-1.2, cy+3.8, 1.05, ckR, ckG, ckB, 1)
-				drawAALine(buf, w, h, kx-1.2, cy+3.8, kx+5.2, cy-3.6, 1.05, ckR, ckG, ckB, 1)
-				drawGdiText(s.memDC, s.fontBtn, bx+24, by, bw-28, bh, "完成", 248, 248, 252, dtCenter|dtVCenter|dtSingleLine)
+				kx := float64(bx) + s.dpf(15.0)
+				sw := s.dpf(1.05)
+				drawAALine(buf, w, h, kx-s.dpf(4.6), cy+s.dpf(0.2), kx-s.dpf(1.2), cy+s.dpf(3.8), sw, ckR, ckG, ckB, 1)
+				drawAALine(buf, w, h, kx-s.dpf(1.2), cy+s.dpf(3.8), kx+s.dpf(5.2), cy-s.dpf(3.6), sw, ckR, ckG, ckB, 1)
+				drawGdiText(s.memDC, s.fontBtn, bx+s.dp(24), by, bw-s.dp(28), bh, "完成", 248, 248, 252, dtCenter|dtVCenter|dtSingleLine)
 			}
 		}
 
@@ -1094,25 +1126,25 @@ func (s *screenshotSession) renderFrame() {
 				tip = "复制并完成 (Enter)"
 			}
 			if tip != "" {
-				tipW := len([]rune(tip))*11 + 20
-				if tipW < 64 {
-					tipW = 64
+				tipW := s.dp(len([]rune(tip))*11 + 20)
+				if minTW := s.dp(64); tipW < minTW {
+					tipW = minTW
 				}
-				const tipH = 24
+				tipH := s.dp(24)
 				hbCenter := int(hoveredBtn.rect.Left+hoveredBtn.rect.Right)/2 - s.snap.originX
 				tipX := hbCenter - tipW/2
-				tipY := ty + th + 6
-				if tipY+tipH > h-6 {
-					tipY = ty - tipH - 6
+				tipY := ty + th + s.dp(6)
+				if tipY+tipH > h-s.dp(6) {
+					tipY = ty - tipH - s.dp(6)
 				}
-				if tipX < 6 {
-					tipX = 6
+				if tipX < s.dp(6) {
+					tipX = s.dp(6)
 				}
-				if tipX+tipW > w-6 {
-					tipX = w - tipW - 6
+				if tipX+tipW > w-s.dp(6) {
+					tipX = w - tipW - s.dp(6)
 				}
 				_, _, _ = procGdiFlush.Call()
-				drawRoundedCard(buf, w, h, tipX, tipY, tipW, tipH, 6, 18, 18, 22, 0.94, 70, 70, 82)
+				drawRoundedCard(buf, w, h, tipX, tipY, tipW, tipH, s.dpf(6), 18, 18, 22, 0.94, 70, 70, 82)
 				drawGdiText(s.memDC, s.fontLoupe, tipX, tipY, tipW, tipH, tip, 236, 238, 246, dtCenter|dtVCenter|dtSingleLine)
 			}
 		}
@@ -1576,22 +1608,6 @@ func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
 		oldBmp, _, _ := procSelectObject.Call(memDC, memBmp)
 		defer procSelectObject.Call(memDC, oldBmp)
 
-		// Create crisp ClearType native Windows UI fonts once for the entire session
-		fontDim := createUIFont(-14, 600, "Microsoft YaHei UI")
-		fontBtn := createUIFont(-15, 600, "Microsoft YaHei UI")
-		fontLoupe := createUIFont(-13, 500, "Microsoft YaHei UI")
-		defer func() {
-			if fontDim != 0 {
-				_, _, _ = procDeleteObject.Call(fontDim)
-			}
-			if fontBtn != 0 {
-				_, _, _ = procDeleteObject.Call(fontBtn)
-			}
-			if fontLoupe != 0 {
-				_, _, _ = procDeleteObject.Call(fontLoupe)
-			}
-		}()
-
 		titlePtr, _ := syscall.UTF16PtrFromString("Areo DeskTop Screenshot")
 		hwnd, _, _ := procCreateWindowExW.Call(
 			wsExTopmost|wsExToolWindow,
@@ -1607,6 +1623,35 @@ func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
 		if hwnd == 0 {
 			return
 		}
+
+		// Query real monitor DPI scale so toolbar, icons, handles & ClearType fonts match desktop scaling
+		dpiScale := 1.0
+		if procGetDpiForWindow.Find() == nil {
+			if dpi, _, _ := procGetDpiForWindow.Call(hwnd); dpi >= 96 {
+				dpiScale = float64(dpi) / 96.0
+			}
+		}
+		if dpiScale < 1.0 {
+			dpiScale = 1.0
+		} else if dpiScale > 3.0 {
+			dpiScale = 3.0
+		}
+
+		// Create crisp DPI-scaled ClearType native Windows UI fonts once for the entire session
+		fontDim := createUIFont(-int32(math.Round(13*dpiScale)), 600, "Microsoft YaHei UI")
+		fontBtn := createUIFont(-int32(math.Round(14*dpiScale)), 600, "Microsoft YaHei UI")
+		fontLoupe := createUIFont(-int32(math.Round(12*dpiScale)), 500, "Microsoft YaHei UI")
+		defer func() {
+			if fontDim != 0 {
+				_, _, _ = procDeleteObject.Call(fontDim)
+			}
+			if fontBtn != 0 {
+				_, _, _ = procDeleteObject.Call(fontBtn)
+			}
+			if fontLoupe != 0 {
+				_, _, _ = procDeleteObject.Call(fontLoupe)
+			}
+		}()
 
 		cx, cy, ok := GetCursorPoint()
 		if !ok {
@@ -1626,6 +1671,7 @@ func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
 			fontDim:   fontDim,
 			fontBtn:   fontBtn,
 			fontLoupe: fontLoupe,
+			dpiScale:  dpiScale,
 			phase:     ssPhaseHover,
 			cursorX:   cx,
 			cursorY:   cy,
