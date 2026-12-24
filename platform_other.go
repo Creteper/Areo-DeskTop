@@ -172,7 +172,8 @@ func StartScreenColorPicker() {}
 
 func StartScreenScreenshot() {}
 
-func StartScreenScreenshotWithOCR(_ func([]byte, int, int, string)) {}
+func StartScreenScreenshotWithCallbacks(_ func([]byte, int, int, string), _ func([]byte, int, int) ([]OCRLine, string)) {
+}
 
 func RunWindowsOCR(_ []byte, imgW, imgH int) OCRResult {
 	return OCRResult{ImageWidth: imgW, ImageHeight: imgH, Error: "当前平台暂不支持本地 OCR"}

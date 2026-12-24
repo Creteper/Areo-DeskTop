@@ -9,11 +9,142 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
 	"unsafe"
 )
+
+type ssTranslatedPatch struct {
+	x, y, w, h    int // coordinates relative to selRect.Left, selRect.Top
+	bgR, bgG, bgB byte
+	fgR, fgG, fgB byte
+	text          string
+}
+
+func sampleSnapPatchColors(snap *screenSnapshot, sel WinRect, rx, ry, rw, rh int) (bgR, bgG, bgB, fgR, fgG, fgB byte) {
+	type rgb struct {
+		r, g, b byte
+		luma    int
+	}
+	var samples []rgb
+	addPt := func(sx, sy int) {
+		r, g, b := snap.pixelAt(sx, sy)
+		luma := (int(r)*299 + int(g)*587 + int(b)*114) / 1000
+		samples = append(samples, rgb{r, g, b, luma})
+	}
+	x0 := int(sel.Left) + rx - 2
+	y0 := int(sel.Top) + ry - 2
+	x1 := int(sel.Left) + rx + rw + 2
+	y1 := int(sel.Top) + ry + rh + 2
+	for i := 0; i <= 6; i++ {
+		sx := x0 + (x1-x0)*i/6
+		addPt(sx, y0)
+		addPt(sx, y1)
+	}
+	addPt(x0, (y0+y1)/2)
+	addPt(x1, (y0+y1)/2)
+
+	if len(samples) == 0 {
+		return 24, 24, 28, 248, 250, 252
+	}
+	sort.Slice(samples, func(i, j int) bool { return samples[i].luma < samples[j].luma })
+	mid := samples[len(samples)/2]
+	if mid.luma > 140 {
+		return mid.r, mid.g, mid.b, 17, 17, 21
+	}
+	return mid.r, mid.g, mid.b, 248, 250, 252
+}
+
+// renderTranslatedPatches draws seamless background-matched translation patches directly onto buf + hdc.
+func renderTranslatedPatches(buf []byte, hdc uintptr, w, h int, clip WinRect, baseX, baseY int, patches []ssTranslatedPatch) {
+	if len(patches) == 0 {
+		return
+	}
+	// 1. Fill seamless local background patches into DIB buffer first
+	for _, p := range patches {
+		px0 := baseX + p.x - 3
+		py0 := baseY + p.y - 2
+		px1 := baseX + p.x + p.w + 3
+		py1 := baseY + p.y + p.h + 2
+		if px0 < int(clip.Left) {
+			px0 = int(clip.Left)
+		}
+		if py0 < int(clip.Top) {
+			py0 = int(clip.Top)
+		}
+		if px1 > int(clip.Right) {
+			px1 = int(clip.Right)
+		}
+		if py1 > int(clip.Bottom) {
+			py1 = int(clip.Bottom)
+		}
+		for y := py0; y < py1; y++ {
+			for x := px0; x < px1; x++ {
+				if x >= 0 && x < w && y >= 0 && y < h {
+					off := (y*w + x) * 4
+					buf[off] = p.bgB
+					buf[off+1] = p.bgG
+					buf[off+2] = p.bgR
+					buf[off+3] = 255
+				}
+			}
+		}
+	}
+
+	// 2. Render crisp ClearType translated text auto-fitted inside each patch
+	if hdc == 0 {
+		return
+	}
+	for _, p := range patches {
+		if p.text == "" {
+			continue
+		}
+		px := baseX + p.x - 2
+		py := baseY + p.y - 2
+		pw := p.w + 4
+		ph := p.h + 4
+		if px+pw > int(clip.Right) {
+			pw = int(clip.Right) - px
+		}
+		if pw < 16 || ph < 10 {
+			continue
+		}
+		// Auto-fit font size so translated string fits cleanly inside the original box width
+		fontPx := int(math.Round(float64(p.h) * 0.86))
+		if fontPx < 11 {
+			fontPx = 11
+		}
+		if fontPx > 42 {
+			fontPx = 42
+		}
+		var chosenFont uintptr
+		for tryPx := fontPx; tryPx >= 10; tryPx -= 2 {
+			f := createUIFont(-int32(tryPx), 600, "Microsoft YaHei UI")
+			if f == 0 {
+				break
+			}
+			oldF, _, _ := procSelectObject.Call(hdc, f)
+			var rc WinRect
+			u16, _ := syscall.UTF16FromString(p.text)
+			if len(u16) > 1 {
+				_, _, _ = procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&u16[0])), uintptr(len(u16)-1), uintptr(unsafe.Pointer(&rc)), dtCalcRect|dtSingleLine|dtNoPrefix)
+			}
+			_, _, _ = procSelectObject.Call(hdc, oldF)
+			if rc.Width() <= pw+4 || tryPx <= 11 {
+				chosenFont = f
+				break
+			}
+			_, _, _ = procDeleteObject.Call(f)
+		}
+		if chosenFont != 0 {
+			drawGdiText(hdc, chosenFont, px, py, pw, ph, p.text, p.fgR, p.fgG, p.fgB, dtLeft|dtVCenter|dtSingleLine)
+			_, _, _ = procDeleteObject.Call(chosenFont)
+		}
+	}
+	_, _, _ = procGdiFlush.Call()
+}
 
 var (
 	procGetWindowTextLengthW = user32.NewProc("GetWindowTextLengthW")
@@ -851,6 +982,9 @@ func (s *screenshotSession) buildAnnotatedCropBGRA() ([]byte, int, int) {
 	}
 
 	clip := WinRect{Left: 0, Top: 0, Right: int32(w), Bottom: int32(h)}
+	if s.showTranslate && len(s.translatedPatches) > 0 {
+		renderTranslatedPatches(buf, cropDC, w, h, clip, 0, 0, s.translatedPatches)
+	}
 	offX := int(sel.Left)
 	offY := int(sel.Top)
 	for _, ann := range s.annotations {

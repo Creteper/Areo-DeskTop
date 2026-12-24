@@ -45,13 +45,14 @@ const (
 
 	csDblClks = 0x0008
 
-	wmPaint        = 0x000F
-	wmEraseBkgnd   = 0x0014
-	wmTimer        = 0x0113
-	wmLButtonUpEx  = 0x0202
-	wmLButtonDbl   = 0x0203
-	ssEscTimerID   = 1
-	wsClipChildren = 0x02000000
+	wmPaint         = 0x000F
+	wmEraseBkgnd    = 0x0014
+	wmTimer         = 0x0113
+	wmLButtonUpEx   = 0x0202
+	wmLButtonDbl    = 0x0203
+	wmTranslateDone = 0x800A
+	ssEscTimerID    = 1
+	wsClipChildren  = 0x02000000
 
 	idcArrow    = 32512
 	idcCross    = 32515
@@ -489,6 +490,14 @@ type screenshotSession struct {
 	closing        bool
 	savingDialog   bool
 	onOCR          func(pngBytes []byte, w, h int, mode string)
+	onTranslate    func(pngBytes []byte, w, h int) ([]OCRLine, string)
+
+	// In-place live AI translation state (rendered directly over selRect, no extra window)
+	trMu              sync.Mutex
+	translating       bool
+	showTranslate     bool
+	translateErr      string
+	translatedPatches []ssTranslatedPatch
 
 	// WeChat-style annotation tools (rect, ellipse, arrow, pen, text)
 	activeTool     ssTool
@@ -1076,6 +1085,18 @@ func (s *screenshotSession) renderFrame() {
 			copy(buf[off:off+rowBytes], s.snap.bgra[off:off+rowBytes])
 		}
 
+		// 2a. Render in-place AI translation patches directly over the selection (WeChat style!)
+		s.trMu.Lock()
+		showTr := s.showTranslate
+		patches := s.translatedPatches
+		isTranslating := s.translating
+		trErr := s.translateErr
+		s.trMu.Unlock()
+		if showTr && len(patches) > 0 {
+			clip := WinRect{Left: int32(lx0), Top: int32(ly0), Right: int32(lx1), Bottom: int32(ly1)}
+			renderTranslatedPatches(buf, s.memDC, w, h, clip, lx0, ly0, patches)
+		}
+
 		// 2b. Render committed & in-progress annotations clipped to active selection rectangle
 		if len(s.annotations) > 0 || s.drawingAnn != nil {
 			clip := WinRect{Left: int32(lx0), Top: int32(ly0), Right: int32(lx1), Bottom: int32(ly1)}
@@ -1153,6 +1174,28 @@ func (s *screenshotSession) renderFrame() {
 		}
 		drawRoundedCard(buf, w, h, px, py, pillW, pillH, s.dpf(7), 20, 20, 24, 0.92, 78, 78, 92)
 		drawGdiText(s.memDC, s.fontDim, px, py, pillW, pillH, dimStr, 250, 250, 255, dtCenter|dtVCenter|dtSingleLine)
+
+		// Inline status badge beside dimension pill while translating or if translation failed
+		if isTranslating || trErr != "" {
+			statusTxt := "翻译中..."
+			bgR, bgG, bgB := byte(16), byte(62), byte(42)
+			bdR, bdG, bdB := byte(7), byte(193), byte(96)
+			if !isTranslating && trErr != "" {
+				statusTxt = trErr
+				bgR, bgG, bgB = 78, 28, 32
+				bdR, bdG, bdB = 220, 72, 82
+			}
+			stW := s.dp(len([]rune(statusTxt))*12 + 24)
+			if maxW := w - (px + pillW + s.dp(14)); stW > maxW && maxW > s.dp(80) {
+				stW = maxW
+			}
+			stX := px + pillW + s.dp(8)
+			if stX+stW <= w-s.dp(4) {
+				_, _, _ = procGdiFlush.Call()
+				drawRoundedCard(buf, w, h, stX, py, stW, pillH, s.dpf(7), bgR, bgG, bgB, 0.94, bdR, bdG, bdB)
+				drawGdiText(s.memDC, s.fontLoupe, stX+s.dp(6), py, stW-s.dp(12), pillH, statusTxt, 250, 250, 255, dtCenter|dtVCenter|dtSingleLine)
+			}
+		}
 	}
 
 	// 6. Floating WeChat-style DPI-scaled icon toolbar when selection is locked
@@ -1315,12 +1358,17 @@ func (s *screenshotSession) renderFrame() {
 				drawAALine(buf, w, h, cx-s.dpf(3.5), cy+s.dpf(3.0), cx+s.dpf(1.5), cy+s.dpf(3.0), sw, icR, icG, icB, 1)
 
 			case "translate":
-				if hovered {
+				s.trMu.Lock()
+				trActive := s.showTranslate && (len(s.translatedPatches) > 0 || s.translating)
+				s.trMu.Unlock()
+				if trActive {
+					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 22, 62, 42, 0.95, 7, 193, 96)
+				} else if hovered {
 					drawRoundedCard(buf, w, h, bx, by, bw, bh, btnRad, 52, 52, 62, 0.95, 72, 72, 84)
 				}
 				// WeChat-style Translate icon (A / 文 split badge)
 				icR, icG, icB := byte(222), byte(224), byte(232)
-				if hovered {
+				if trActive || hovered {
 					icR, icG, icB = 7, 193, 96
 				}
 				sw := s.dpf(0.85)
@@ -1501,13 +1549,85 @@ func (s *screenshotSession) renderFrame() {
 	}
 }
 
+func (s *screenshotSession) triggerInlineTranslate() {
+	if s.closing || s.onTranslate == nil {
+		return
+	}
+	s.commitTextInput()
+	s.trMu.Lock()
+	if s.translating {
+		s.trMu.Unlock()
+		return
+	}
+	// If already translated for this selection, toggle overlay visibility directly
+	if len(s.translatedPatches) > 0 {
+		s.showTranslate = !s.showTranslate
+		s.translateErr = ""
+		s.trMu.Unlock()
+		s.renderFrame()
+		return
+	}
+	s.translating = true
+	s.showTranslate = true
+	s.translateErr = ""
+	s.trMu.Unlock()
+	s.renderFrame()
+
+	pngBytes, imgW, imgH := encodeSnapshotRectToPNG(s.snap, s.selRect)
+	selCopy := s.selRect
+	snapCopy := s.snap
+	hwndCopy := s.hwnd
+	cb := s.onTranslate
+
+	go func() {
+		lines, errMsg := cb(pngBytes, imgW, imgH)
+		var patches []ssTranslatedPatch
+		if errMsg == "" {
+			for _, ln := range lines {
+				txt := strings.TrimSpace(ln.TranslatedText)
+				if txt == "" {
+					continue
+				}
+				rx := int(math.Round(ln.X))
+				ry := int(math.Round(ln.Y))
+				rw := int(math.Round(ln.Width))
+				rh := int(math.Round(ln.Height))
+				bgR, bgG, bgB, fgR, fgG, fgB := sampleSnapPatchColors(snapCopy, selCopy, rx, ry, rw, rh)
+				patches = append(patches, ssTranslatedPatch{
+					x: rx, y: ry, w: rw, h: rh,
+					bgR: bgR, bgG: bgG, bgB: bgB,
+					fgR: fgR, fgG: fgG, fgB: fgB,
+					text: txt,
+				})
+			}
+			if len(patches) == 0 {
+				errMsg = "未检测到可翻译文字"
+			}
+		}
+
+		s.trMu.Lock()
+		s.translating = false
+		s.translateErr = errMsg
+		s.translatedPatches = patches
+		s.showTranslate = len(patches) > 0
+		s.trMu.Unlock()
+
+		if hwndCopy != 0 {
+			_, _, _ = procPostMessageW.Call(hwndCopy, wmTranslateDone, 0, 0)
+		}
+	}()
+}
+
 func (s *screenshotSession) finishCopy() {
 	if s.closing {
 		return
 	}
 	s.commitTextInput()
 	s.closing = true
-	if len(s.annotations) > 0 {
+	s.trMu.Lock()
+	hasTr := s.showTranslate && len(s.translatedPatches) > 0
+	s.trMu.Unlock()
+	if len(s.annotations) > 0 || hasTr {
 		s.copyAnnotatedToClipboard()
 	} else {
 		copySnapshotRectToClipboard(s.snap, s.selRect)
@@ -1547,7 +1667,10 @@ func (s *screenshotSession) finishSave() {
 	// Hide overlay while Windows Save File dialog is open so user sees their desktop cleanly
 	_, _, _ = procShowWindow.Call(s.hwnd, swHide)
 	var saved bool
-	if len(s.annotations) > 0 {
+	s.trMu.Lock()
+	hasTr := s.showTranslate && len(s.translatedPatches) > 0
+	s.trMu.Unlock()
+	if len(s.annotations) > 0 || hasTr {
 		saved = s.saveAnnotatedPNGDialog()
 	} else {
 		saved = saveSnapshotRectToPNG(0, s.snap, s.selRect)
@@ -1586,6 +1709,12 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 				return s.editBrush
 			}
 		}
+
+	case wmTranslateDone:
+		if s != nil && !s.closing {
+			s.renderFrame()
+		}
+		return 0
 
 	case wmEraseBkgnd:
 		return 1
@@ -1803,7 +1932,7 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 					case "ocr":
 						s.finishOCR("ocr")
 					case "translate":
-						s.finishOCR("translate")
+						s.triggerInlineTranslate()
 					case "done":
 						s.finishCopy()
 					case "save":
@@ -1929,6 +2058,11 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 			s.phase = ssPhaseSelected
 			s.renderFrame()
 		} else if s.phase == ssPhaseMoving || s.phase == ssPhaseResizing {
+			s.trMu.Lock()
+			s.translatedPatches = nil
+			s.showTranslate = false
+			s.translateErr = ""
+			s.trMu.Unlock()
 			s.phase = ssPhaseSelected
 			s.activeHandle = handleNone
 			s.computeToolbarLayout()
@@ -2093,11 +2227,15 @@ func screenshotWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 
 // StartScreenScreenshot launches the native WeChat-style screenshot overlay.
 func StartScreenScreenshot() {
-	StartScreenScreenshotWithOCR(nil)
+	StartScreenScreenshotWithCallbacks(nil, nil)
 }
 
-// StartScreenScreenshotWithOCR launches the native WeChat-style screenshot overlay with an OCR/Translate callback.
-func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int, mode string)) {
+// StartScreenScreenshotWithCallbacks launches the native WeChat-style screenshot overlay
+// with an OCR window callback and an inline in-selection AI translation callback.
+func StartScreenScreenshotWithCallbacks(
+	onOCR func(pngBytes []byte, w, h int, mode string),
+	onTranslate func(pngBytes []byte, w, h int) ([]OCRLine, string),
+) {
 	if !screenshotRunning.CompareAndSwap(false, true) {
 		return
 	}
@@ -2249,6 +2387,7 @@ func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int, mode str
 			cursorX:        cx,
 			cursorY:        cy,
 			onOCR:          onOCR,
+			onTranslate:    onTranslate,
 			activeColor:    ssPalette[0], // WeChat signature red default
 			sizeLevel:      1,            // Medium stroke default
 			selectedAnnIdx: -1,

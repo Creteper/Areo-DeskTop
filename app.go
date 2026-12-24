@@ -1624,11 +1624,45 @@ func (a *App) ToggleLauncher() {
 	}
 }
 
-// TriggerScreenshot launches the native WeChat-style screen capture overlay with OCR & AI Translate support.
+// TriggerScreenshot launches the native WeChat-style screen capture overlay with OCR & inline AI Translate.
 func (a *App) TriggerScreenshot() {
-	go StartScreenScreenshotWithOCR(func(pngBytes []byte, w, h int, mode string) {
-		a.handleScreenshotOCR(pngBytes, w, h, mode)
-	})
+	go StartScreenScreenshotWithCallbacks(
+		func(pngBytes []byte, w, h int, mode string) {
+			a.handleScreenshotOCR(pngBytes, w, h, mode)
+		},
+		func(pngBytes []byte, w, h int) ([]OCRLine, string) {
+			return a.runInlineScreenshotTranslate(pngBytes, w, h)
+		},
+	)
+}
+
+func (a *App) runInlineScreenshotTranslate(pngBytes []byte, imgW, imgH int) ([]OCRLine, string) {
+	ocrRes := RunWindowsOCR(pngBytes, imgW, imgH)
+	if ocrRes.Error != "" {
+		return nil, ocrRes.Error
+	}
+	if len(ocrRes.Lines) == 0 {
+		return nil, "未检测到可翻译文字"
+	}
+	settings := a.ensureStore().Snapshot().Settings
+	prov, ok := a.findTranslateProvider(settings)
+	if !ok || strings.TrimSpace(settings.TranslateModel) == "" {
+		return nil, "请先在设置中选择翻译模型"
+	}
+	targetLang := settings.TranslateTargetLang
+	if targetLang == "" {
+		targetLang = "简体中文"
+	}
+	translated, err := TranslateOCRLines(prov, settings.TranslateModel, targetLang, ocrRes.Lines)
+	if err != nil {
+		return nil, err.Error()
+	}
+	for i := range ocrRes.Lines {
+		if i < len(translated) {
+			ocrRes.Lines[i].TranslatedText = translated[i]
+		}
+	}
+	return ocrRes.Lines, ""
 }
 
 func (a *App) FetchAllAIModels() []AIModelOption {
