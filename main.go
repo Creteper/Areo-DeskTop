@@ -102,8 +102,8 @@ func main() {
 		Title:         appWindowTitle,
 		Width:         1120,
 		Height:        720,
-		MinWidth:      24,
-		MinHeight:     24,
+		MinWidth:      960,
+		MinHeight:     640,
 		Frameless:     true,
 		StartHidden:   startedInBackground,
 		AssetServer: &assetserver.Options{

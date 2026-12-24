@@ -1931,7 +1931,7 @@ func (a *App) SetWindowMode(mode string) {
 		}
 	default:
 		wailsRuntime.WindowSetAlwaysOnTop(a.ctx, false)
-		wailsRuntime.WindowSetMinSize(a.ctx, 900, 620)
+		wailsRuntime.WindowSetMinSize(a.ctx, 960, 640)
 		tx, ty, tw, th := a.centeredWindowRect(1120, 720)
 		if wasVisible {
 			wailsRuntime.WindowUnminimise(a.ctx)
