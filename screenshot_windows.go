@@ -1501,6 +1501,8 @@ func StartScreenScreenshotWithOCR(onOCR func(pngBytes []byte, w, h int)) {
 		defer screenshotRunning.Store(false)
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
+		restoreDPI := setThreadPerMonitorDPIAwareV2()
+		defer restoreDPI()
 
 		// 1. Capture entire virtual desktop & enumerate visible windows BEFORE overlay appears
 		snap, err := captureVirtualScreen()

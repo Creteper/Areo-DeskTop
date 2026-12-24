@@ -15,7 +15,8 @@ import (
 )
 
 var (
-	procGetSystemMetrics            = user32.NewProc("GetSystemMetrics")
+	procGetSystemMetrics             = user32.NewProc("GetSystemMetrics")
+	procSetThreadDpiAwarenessContext = user32.NewProc("SetThreadDpiAwarenessContext")
 	procCreateCompatibleDC          = gdi32.NewProc("CreateCompatibleDC")
 	procDeleteDC                    = gdi32.NewProc("DeleteDC")
 	procSelectObject                = gdi32.NewProc("SelectObject")
@@ -76,7 +77,26 @@ const (
 
 	cfUnicodeText = 13
 	gmemMoveable  = 0x0002
+
+	// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (DPI_AWARENESS_CONTEXT)-4
+	dpiAwarenessContextPerMonitorAwareV2 = ^uintptr(3)
 )
+
+// setThreadPerMonitorDPIAwareV2 switches the current locked OS thread to Per-Monitor DPI Aware v2
+// so GetSystemMetrics, BitBlt, CreateWindowExW, GetCursorPos and DwmGetWindowAttribute all operate
+// in true 1:1 physical screen pixels regardless of Windows display scaling (125%/150%/200%).
+func setThreadPerMonitorDPIAwareV2() func() {
+	if procSetThreadDpiAwarenessContext.Find() != nil {
+		return func() {}
+	}
+	prev, _, _ := procSetThreadDpiAwarenessContext.Call(dpiAwarenessContextPerMonitorAwareV2)
+	if prev == 0 {
+		return func() {}
+	}
+	return func() {
+		_, _, _ = procSetThreadDpiAwarenessContext.Call(prev)
+	}
+}
 
 type winSize struct {
 	CX int32
@@ -871,6 +891,8 @@ func StartScreenColorPicker() {
 		defer pickerRunning.Store(false)
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
+		restoreDPI := setThreadPerMonitorDPIAwareV2()
+		defer restoreDPI()
 
 		snap, err := captureVirtualScreen()
 		if err != nil {
